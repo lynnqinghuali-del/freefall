@@ -26,6 +26,7 @@ class RuntimeSession:
     close_http: Callable[[], Any] | None = None
     events: Any = None
     approvals: Any = None
+    permissions: Any = None
     on_close_error: Callable[[str], None] | None = None
     _closed: bool = field(default=False, init=False, repr=False)
 
