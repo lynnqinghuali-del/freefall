@@ -187,6 +187,7 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
 }).catch(() => {});
 
 const runtimeWorkerClosedListenerReady = listen("xiaoshen://runtime-worker-closed", () => {
+  invoke("revoke_runtime_permissions").catch(() => {});
   connection.textContent = "Runtime Worker 已断开";
   status.textContent = "Runtime Worker 已退出；当前回到安全预览模式。";
   statePill.textContent = "安全预览模式";
