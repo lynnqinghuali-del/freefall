@@ -1,0 +1,155 @@
+"""JSONL stdio worker for the XiaoShen Companion voice control.
+
+The worker only transcribes speech and reports text. It never starts the
+computer-use Brain or executes a desktop action. The UI must explicitly decide
+what to do with a transcript in a later, separately gated integration.
+"""
+from __future__ import annotations
+
+import asyncio
+import sys
+from collections.abc import AsyncIterator, Callable
+from typing import TextIO
+
+from .worker_protocol import ProtocolError, WorkerCommand, encode_event
+
+
+async def _silence_source() -> AsyncIterator[tuple[bytes, int]]:
+    """Default source is imported lazily only after an explicit start command."""
+    from .sources import mic_chunks
+
+    async for chunk in mic_chunks():
+        yield chunk
+
+
+async def run_worker(
+    input_stream: TextIO | None = None,
+    output_stream: TextIO | None = None,
+    *,
+    source_factory: Callable[[], AsyncIterator[tuple[bytes, int]]] | None = None,
+    stt_factory=None,
+    config_loader=None,
+) -> int:
+    """Serve start/stop/shutdown commands over newline-delimited JSON.
+
+    Factories are injectable so lifecycle tests never require a microphone or
+    model download. The default imports audio dependencies only after start.
+    """
+    input_stream = input_stream or sys.stdin
+    output_stream = output_stream or sys.stdout
+    source_factory = source_factory or _silence_source
+
+    def send(line: str) -> None:
+        output_stream.write(line)
+        output_stream.flush()
+
+    def event(name: str, **fields) -> None:
+        send(encode_event(name, **fields))
+
+    async def read_line() -> str:
+        return await asyncio.to_thread(input_stream.readline)
+
+    voice_task: asyncio.Task | None = None
+    active_request: str | None = None
+
+    async def stop_voice(request_id: str | None = None) -> None:
+        nonlocal voice_task, active_request
+        task, voice_task = voice_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        active_request = None
+        event("state", state="disabled")
+        event("stopped", request_id=request_id)
+
+    event("ready")
+    while True:
+        line = await read_line()
+        if not line:
+            await stop_voice()
+            return 0
+        try:
+            command = WorkerCommand.parse(line)
+        except ProtocolError as exc:
+            event("error", code=str(exc), message="Invalid worker command.")
+            continue
+
+        if command.command == "shutdown":
+            await stop_voice(command.request_id)
+            return 0
+        if command.command == "stop":
+            await stop_voice(command.request_id)
+            continue
+
+        # A second start is a deterministic restart, never two microphone
+        # streams. Credentials remain in Freefall's user config/environment.
+        if voice_task is not None:
+            await stop_voice()
+
+        event("state", state="starting")
+        try:
+            if config_loader is None:
+                from ..config import load_config
+
+                cfg = load_config(overrides={"stt": command.stt, "stt_language": command.language})
+            else:
+                cfg = config_loader(command.stt, command.language)
+            from .stt import make_stt, missing_key
+
+            stt = (stt_factory or make_stt)(command.stt, cfg)
+            if missing_key(stt):
+                raise RuntimeError("speech_to_text_key_missing")
+            from .voice import VoicePipeline
+
+            def partial(text: str) -> None:
+                event("transcript", request_id=command.request_id, text=text, final=False)
+
+            def final(text: str) -> None:
+                event("transcript", request_id=command.request_id, text=text, final=True)
+
+            pipeline = VoicePipeline(stt, None, on_intent=partial, on_final=final)
+
+            async def listen() -> None:
+                try:
+                    await pipeline.run(source_factory())
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    # Exception strings can contain provider URLs or request
+                    # details. Only the class is sent over the UI boundary.
+                    event(
+                        "error",
+                        request_id=command.request_id,
+                        code=type(exc).__name__,
+                        message="语音服务启动或运行失败，请检查麦克风和语音模型设置。",
+                    )
+                    event("state", state="error")
+                else:
+                    event("state", state="unavailable")
+
+            active_request = command.request_id
+            voice_task = asyncio.create_task(listen(), name="xiaoshen-voice-worker")
+            event("state", state="listening")
+        except Exception as exc:
+            event(
+                "error",
+                request_id=command.request_id,
+                code=type(exc).__name__ if str(exc) != "speech_to_text_key_missing" else "stt_key_missing",
+                message=(
+                    "未配置语音识别密钥；请在 Freefall 配置中设置，或选择本地语音模型。"
+                    if str(exc) == "speech_to_text_key_missing"
+                    else "语音服务无法启动，请检查语音模型和依赖设置。"
+                ),
+            )
+            event("state", state="error")
+
+
+def main() -> int:
+    try:
+        return asyncio.run(run_worker())
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
