@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import inspect
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -43,6 +44,56 @@ class RuntimeSession:
         self.execution_tasks.add(task)
         task.add_done_callback(self.execution_tasks.discard)
 
+    async def _cancel_execution_tasks(self) -> list[str]:
+        """Cancel tracked tasks safely, including tasks owned by another loop."""
+        errors: list[str] = []
+        tasks = tuple(self.execution_tasks)
+        self.execution_tasks.clear()
+        current_loop = asyncio.get_running_loop()
+        local_tasks: list[asyncio.Task] = []
+        remote_waiters: list[asyncio.Future] = []
+
+        for task in tasks:
+            if task.done():
+                continue
+            owner_loop = task.get_loop()
+            if owner_loop is current_loop:
+                task.cancel()
+                local_tasks.append(task)
+                continue
+            if not owner_loop.is_running():
+                task.cancel()
+                continue
+
+            completed: concurrent.futures.Future[None] = concurrent.futures.Future()
+
+            def cancel_on_owner_loop(
+                tracked: asyncio.Task = task,
+                completion: concurrent.futures.Future[None] = completed,
+            ) -> None:
+                if tracked.done():
+                    if not completion.done():
+                        completion.set_result(None)
+                    return
+                tracked.cancel()
+                tracked.add_done_callback(
+                    lambda _task: completion.set_result(None)
+                    if not completion.done()
+                    else None
+                )
+
+            try:
+                owner_loop.call_soon_threadsafe(cancel_on_owner_loop)
+                remote_waiters.append(asyncio.wrap_future(completed))
+            except RuntimeError as exc:
+                errors.append(f"cancel execution task: {exc}")
+
+        if local_tasks:
+            await asyncio.gather(*local_tasks, return_exceptions=True)
+        if remote_waiters:
+            await asyncio.gather(*remote_waiters, return_exceptions=True)
+        return errors
+
     async def stop_execution(self) -> list[str]:
         """Cancel in-flight desktop work and release all held OS input."""
         errors: list[str] = []
@@ -51,13 +102,7 @@ class RuntimeSession:
                 self.approvals.deny_pending("permission_revoked")
             except Exception as exc:
                 errors.append(f"deny pending approvals: {exc}")
-        tasks = tuple(self.execution_tasks)
-        self.execution_tasks.clear()
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        errors.extend(await self._cancel_execution_tasks())
         if self.executor is not None:
             try:
                 result = self.executor.release_all()
@@ -77,14 +122,7 @@ class RuntimeSession:
                 self.events.publish("session.closing")
             except Exception:
                 pass
-        execution_tasks = tuple(self.execution_tasks)
-        self.execution_tasks.clear()
-        for task in execution_tasks:
-            if not task.done():
-                task.cancel()
-        if execution_tasks:
-            await asyncio.gather(*execution_tasks, return_exceptions=True)
-
+        errors.extend(await self._cancel_execution_tasks())
 
         async def attempt(label: str, action: Callable[[], Any] | None) -> None:
             if action is None:
