@@ -294,6 +294,7 @@ voiceToggle.addEventListener("change", async () => {
 
 // Preserve the detailed error event when the following lifecycle event says only state=error.
 let lastVoiceError = "";
+let lastVoiceErrorCode = "";
 let voiceShutdownRequested = false;
 // Render actual worker state and transcripts; a saved preference is not proof of listening.
 listen("xiaoshen://voice-worker", (event) => {
@@ -302,11 +303,16 @@ listen("xiaoshen://voice-worker", (event) => {
     const active = message.state === "listening" || message.state === "starting";
     if (message.state === "starting") {
       lastVoiceError = "";
+      lastVoiceErrorCode = "";
       voiceShutdownRequested = false;
     }
     voiceToggle.checked = active;
-    voiceLabel.textContent = message.state === "listening" ? "正在监听" : active ? "启动中" : "关闭";
-    voiceEngineStatus.textContent = "语音服务：" + message.state;
+    voiceLabel.textContent = message.state === "error"
+      ? "启动失败"
+      : message.state === "listening" ? "正在监听" : active ? "启动中" : "关闭";
+    if (message.state !== "error" || !lastVoiceErrorCode) {
+      voiceEngineStatus.textContent = "语音服务：" + message.state;
+    }
     voiceDescription.textContent = message.state === "listening"
       ? "语音识别已启动。识别文本不会自动执行桌面操作。"
       : message.state === "error"
@@ -334,6 +340,7 @@ listen("xiaoshen://voice-worker", (event) => {
     voiceDescription.textContent = "语音服务已正常停止。";
   } else if (message.event === "error") {
     lastVoiceError = message.message || "语音服务异常";
+    lastVoiceErrorCode = message.code || "";
     voiceToggle.checked = false;
     voiceLabel.textContent = "启动失败";
     voiceEngineStatus.textContent = message.code === "microphone_init_failed"
