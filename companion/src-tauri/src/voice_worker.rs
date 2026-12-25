@@ -123,6 +123,27 @@ mod tests {
     use super::{decode_worker_event, write_start_commands};
 
     #[test]
+    fn invalid_voice_config_is_rejected_before_worker_spawn() {
+        assert_eq!(
+            validate_voice_config(Some("bad\nmodel".into()), Some("zh".into()))
+                .unwrap_err(),
+            "语音模型配置无效"
+        );
+        assert_eq!(
+            validate_voice_config(Some("parakeet:v3".into()), Some("zh\nCN".into()))
+                .unwrap_err(),
+            "语音语言配置无效"
+        );
+    }
+
+    #[test]
+    fn voice_config_uses_safe_defaults() {
+        let (stt, language) = validate_voice_config(None, None).unwrap();
+        assert!(!stt.trim().is_empty());
+        assert_eq!(language, "zh");
+    }
+
+    #[test]
     fn retrying_a_reused_worker_writes_stop_before_start() {
         let mut input = Vec::new();
         write_start_commands(
@@ -221,15 +242,10 @@ fn write_start_commands<W: Write>(
     Ok(())
 }
 
-#[tauri::command]
-pub fn start_voice_worker(
-    app: AppHandle,
-    state: State<'_, VoiceWorkerState>,
+fn validate_voice_config(
     stt: Option<String>,
     language: Option<String>,
-) -> Result<VoiceWorkerStatus, String> {
-    // Validate all user/config input before spawning a child, so a bad
-    // model or language cannot leave an idle worker behind.
+) -> Result<(String, String), String> {
     let stt = stt.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
         std::env::var("FREEFALL_STT").unwrap_or_else(|_| "parakeet:v3".into())
     });
@@ -240,6 +256,18 @@ pub fn start_voice_worker(
     if language.len() > 16 || language.contains('\n') || language.contains('\r') {
         return Err("语音语言配置无效".into());
     }
+    Ok((stt, language))
+}
+
+#[tauri::command]
+pub fn start_voice_worker(
+    app: AppHandle,
+    state: State<'_, VoiceWorkerState>,
+    stt: Option<String>,
+    language: Option<String>,
+) -> Result<VoiceWorkerStatus, String> {
+    // Validate all user/config input before spawning a child.
+    let (stt, language) = validate_voice_config(stt, language)?;
 
     let mut child_slot = state
         .child
