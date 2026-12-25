@@ -951,11 +951,11 @@ def watch_user_input(brain, executor, loop):
 
 
 async def _run_async(args, cfg: Config) -> int:
-    from .brain import Brain, BrainConfig, Printer, RunResult, timing_table
+    from .brain import Printer, RunResult, timing_table
     from .capture.displays import cursor_position
     from .clock import SessionClock
     from .providers._http import aclose_all
-    from .safety import KillSwitch, SafetyGate, terminal_confirm
+    from .safety import KillSwitch, terminal_confirm
     from .safety.acting import held
     from .tasks import Task, TaskStore, queue
     from .telemetry import Telemetry
@@ -1021,55 +1021,30 @@ async def _run_async(args, cfg: Config) -> int:
     )
     capture.start()
 
-    def new_gate() -> SafetyGate:
-        return SafetyGate(
-            decider,
-            threshold=cfg.risk_threshold,
-            timeout_s=cfg.risk_timeout_s,
-            mode=cfg.risk_check,
-            confirm=terminal_confirm,
-            live=live,
-            confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
-            fast_path=cfg.risk_fast_path,
-        )
-
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
     from .act.focus import make_front_app
+    from .runtime.brain import build_brain_factory
 
-    def new_brain() -> Brain:
-        # One brain and one safety gate per task of a task list, as the app
-        # session does: what one task was allowed never counts for the next,
-        # and each task is checked exactly as a single task is. What it sent
-        # does count (carry_sends in run_one below).
-        return Brain(
-            provider=provider,
-            decider=decider,
-            ring=ring,
-            executor=executor,
-            gate=new_gate(),
-            clock=clock,
-            telemetry=tele,
-            tasks=tasks,
-            killswitch=killswitch,
-            printer=out,
-            cursor=cursor_position,
-            ax_chain=None if sys.platform == "win32" else element_chain,
-            # Keyboard lines after a terminal confirmation go back to the target
-            # app first (issue #236). Live only: dry-run never asks.
-            front_app=make_front_app() if live else None,
-            config=BrainConfig(
-                max_turns=cfg.turns_for("drive" if live else "dry-run"),
-                max_seconds=cfg.max_seconds,
-                max_tokens=cfg.max_tokens,
-                frames_per_turn=cfg.frames_per_turn,
-                app_response_timeout_s=cfg.app_response_timeout_s,
-                coordinate_space=cfg.coordinate_space,
-                language=cfg.stt_language,
-                dry_run=not live,
-                show_events=not args.quiet,
-            ),
-        )
+    new_brain = build_brain_factory(
+        cfg=cfg,
+        live=live,
+        provider=provider,
+        decider=decider,
+        ring=ring,
+        executor=executor,
+        clock=clock,
+        telemetry=tele,
+        tasks=tasks,
+        killswitch=killswitch,
+        printer=out,
+        confirm=terminal_confirm,
+        cursor=cursor_position,
+        ax_chain=None if sys.platform == "win32" else element_chain,
+        front_app=make_front_app() if live else None,
+        confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
+        show_events=not args.quiet,
+    )
 
     brain = new_brain()
     current = _Current(brain)  # the input monitor reaches the task running now
