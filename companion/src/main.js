@@ -154,6 +154,7 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
   const data = message.data || {};
   if (message.event === "runtime.ready" || message.event === "runtime.snapshot") {
     connection.textContent = data.connected ? "Runtime Worker 已连接" : "Runtime Worker 已断开";
+    status.textContent = data.detail || "Runtime Worker 已连接；桌面执行尚未启用。";
     statePill.textContent = data.desktop_control_enabled ? "执行适配器已启用" : "安全预览（未接入桌面执行）";
     taskState.textContent = data.task?.title || "Runtime Worker 已连接";
     taskDetail.textContent = data.detail || "当前仅提供权限与任务会话管理，桌面操作尚未启用。";
@@ -182,6 +183,7 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
 
 const runtimeWorkerClosedListenerReady = listen("xiaoshen://runtime-worker-closed", () => {
   connection.textContent = "Runtime Worker 已断开";
+  status.textContent = "Runtime Worker 已退出；当前回到安全预览模式。";
   statePill.textContent = "安全预览模式";
   permissionMode.value = "preview";
   permissionState.textContent = "安全预览";
