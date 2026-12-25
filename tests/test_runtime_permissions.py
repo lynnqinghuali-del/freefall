@@ -101,3 +101,50 @@ def test_permission_manager_rejects_unknown_mode_and_non_session_scope():
         PermissionManager(mode="unrestricted")
     with pytest.raises(ValueError):
         PermissionManager(scope="permanent")
+
+
+
+def test_safety_gate_continuous_mode_bypasses_ordinary_prompt_but_not_forced_prompt():
+    from freefall.commands import Command
+    from freefall.safety.gate import SafetyGate
+
+    async def run():
+        manager = PermissionManager(mode="continuous")
+        prompts = []
+
+        async def confirm(command, verdict):
+            prompts.append(command.verb)
+            return True
+
+        gate = SafetyGate(live=True, permission_manager=manager, confirm=confirm)
+        ordinary = await gate.finalize(
+            Command(verb="click", args={}, raw="click"),
+            Verdict("confirm", "ordinary risk"),
+        )
+        forced = await gate.finalize(
+            Command(verb="click", args={}, raw="click"),
+            Verdict("confirm", "payment", force=True),
+        )
+
+        assert ordinary.action == "allow"
+        assert "continuous session permission" in ordinary.reason
+        assert forced.action == "allow"
+        assert forced.confirmed is True
+        assert prompts == ["click"]
+
+    asyncio.run(run())
+
+
+def test_safety_gate_preview_mode_blocks_even_low_risk_allow_verdict():
+    from freefall.commands import Command
+    from freefall.safety.gate import SafetyGate
+
+    async def run():
+        gate = SafetyGate(live=True, permission_manager=PermissionManager(mode="preview"))
+        result = await gate.finalize(
+            Command(verb="click", args={}, raw="click"),
+            Verdict("allow", "low risk"),
+        )
+        assert result.action == "deny"
+
+    asyncio.run(run())
