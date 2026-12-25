@@ -29,13 +29,20 @@ pub struct RuntimeWorkerStatus {
     pub detail: String,
 }
 
-fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>) -> std::io::Result<Option<bool>> {
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+) -> std::io::Result<Option<bool>> {
     out.clear();
     let mut oversized = false;
     loop {
         let available = reader.fill_buf()?;
         if available.is_empty() {
-            return if out.is_empty() { Ok(None) } else { Ok(Some(!oversized)) };
+            return if out.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(!oversized))
+            };
         }
         let newline = available.iter().position(|byte| *byte == b'\n');
         let consumed = newline.map_or(available.len(), |index| index + 1);
@@ -48,24 +55,43 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>) -> std::io::
             }
         }
         reader.consume(consumed);
-        if newline.is_some() { return Ok(Some(!oversized)); }
+        if newline.is_some() {
+            return Ok(Some(!oversized));
+        }
     }
 }
 
 fn send(stdin: &mut ChildStdin, value: Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(&value).map_err(|_| "runtime_command_encode_failed")?;
-    if bytes.len() > MAX_LINE { return Err("runtime_command_too_large".into()); }
-    stdin.write_all(&bytes).map_err(|e| format!("runtime_command_write_failed: {e}"))?;
-    stdin.write_all(b"\n").map_err(|e| format!("runtime_command_write_failed: {e}"))?;
-    stdin.flush().map_err(|e| format!("runtime_command_flush_failed: {e}"))
+    if bytes.len() > MAX_LINE {
+        return Err("runtime_command_too_large".into());
+    }
+    stdin
+        .write_all(&bytes)
+        .map_err(|e| format!("runtime_command_write_failed: {e}"))?;
+    stdin
+        .write_all(b"\n")
+        .map_err(|e| format!("runtime_command_write_failed: {e}"))?;
+    stdin
+        .flush()
+        .map_err(|e| format!("runtime_command_flush_failed: {e}"))
 }
 
-fn reap(child: &mut Option<Child>, stdin: &mut Option<ChildStdin>) -> Result<(), String> {
+fn reap(
+    child: &mut Option<Child>,
+    stdin: &mut Option<ChildStdin>,
+) -> Result<(), String> {
     let exited = match child.as_mut() {
-        Some(process) => process.try_wait().map_err(|e| format!("runtime_worker_status_failed: {e}"))?.is_some(),
+        Some(process) => process
+            .try_wait()
+            .map_err(|e| format!("runtime_worker_status_failed: {e}"))?
+            .is_some(),
         None => false,
     };
-    if exited { child.take(); stdin.take(); }
+    if exited {
+        child.take();
+        stdin.take();
+    }
     Ok(())
 }
 
@@ -75,24 +101,49 @@ pub fn start_runtime_worker(
     state: State<'_, RuntimeWorkerState>,
     permission_mode: String,
 ) -> Result<RuntimeWorkerStatus, String> {
-    if !matches!(permission_mode.as_str(), "preview" | "per_action" | "continuous") {
+    if !matches!(
+        permission_mode.as_str(),
+        "preview" | "per_action" | "continuous"
+    ) {
         return Err("invalid_permission_mode".into());
     }
-    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
-    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
+
+    let mut child = state
+        .child
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
+    let mut stdin = state
+        .stdin
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
     reap(&mut child, &mut stdin)?;
+
     if child.is_none() {
         let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
         let mut command = Command::new(python);
-        command.args(["-u", "-m", "freefall.runtime.worker"])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-            .env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
+        command
+            .args(["-u", "-m", "freefall.runtime.worker"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1");
         #[cfg(windows)]
         command.creation_flags(0x08000000);
-        let mut process = command.spawn().map_err(|e| format!("runtime_worker_start_failed: {e}"))?;
-        let input = process.stdin.take().ok_or("runtime_worker_stdin_unavailable")?;
-        let output = process.stdout.take().ok_or("runtime_worker_stdout_unavailable")?;
+
+        let mut process = command
+            .spawn()
+            .map_err(|e| format!("runtime_worker_start_failed: {e}"))?;
+        let input = process
+            .stdin
+            .take()
+            .ok_or("runtime_worker_stdin_unavailable")?;
+        let output = process
+            .stdout
+            .take()
+            .ok_or("runtime_worker_stdout_unavailable")?;
         let event_app = app.clone();
+
         thread::spawn(move || {
             let mut reader = BufReader::new(output);
             let mut line = Vec::with_capacity(1024);
@@ -107,12 +158,14 @@ pub fn start_runtime_worker(
                                     match value.get("event").and_then(Value::as_str) {
                                         Some("approval.request") => {
                                             if let Some(data) = value.get("data") {
-                                                let _ = event_app.emit("xiaoshen://approval-request", data);
+                                                let _ = event_app
+                                                    .emit("xiaoshen://approval-request", data);
                                             }
                                         }
                                         Some("approval.expired") => {
                                             if let Some(data) = value.get("data") {
-                                                let _ = event_app.emit("xiaoshen://approval-expired", data);
+                                                let _ = event_app
+                                                    .emit("xiaoshen://approval-expired", data);
                                             }
                                         }
                                         _ => {}
@@ -127,12 +180,25 @@ pub fn start_runtime_worker(
             }
             let _ = event_app.emit("xiaoshen://runtime-worker-closed", ());
         });
+
         *stdin = Some(input);
         *child = Some(process);
     }
-    let input = stdin.as_mut().ok_or("runtime_worker_stdin_unavailable")?;
-    send(input, json!({"version":1,"command":"set_permission_mode","mode":permission_mode,"scope":"session"}))?;
-    send(input, json!({"version":1,"command":"snapshot"}))?;
+
+    let input = stdin
+        .as_mut()
+        .ok_or("runtime_worker_stdin_unavailable")?;
+    send(
+        input,
+        json!({
+            "version": 1,
+            "command": "set_permission_mode",
+            "mode": permission_mode,
+            "scope": "session"
+        }),
+    )?;
+    send(input, json!({"version": 1, "command": "snapshot"}))?;
+
     Ok(RuntimeWorkerStatus {
         connected: true,
         desktop_control_enabled: false,
@@ -149,12 +215,31 @@ pub fn set_runtime_permission_mode(
     if !matches!(mode.as_str(), "preview" | "per_action" | "continuous") {
         return Err("invalid_permission_mode".into());
     }
-    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
-    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
+
+    let mut child = state
+        .child
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
+    let mut stdin = state
+        .stdin
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
     reap(&mut child, &mut stdin)?;
-    if child.is_none() { return Err("runtime_worker_not_connected".into()); }
-    send(stdin.as_mut().ok_or("runtime_worker_stdin_unavailable")?,
-        json!({"version":1,"command":"set_permission_mode","mode":mode,"scope":"session"}))
+    if child.is_none() {
+        return Err("runtime_worker_not_connected".into());
+    }
+
+    send(
+        stdin
+            .as_mut()
+            .ok_or("runtime_worker_stdin_unavailable")?,
+        json!({
+            "version": 1,
+            "command": "set_permission_mode",
+            "mode": mode,
+            "scope": "session"
+        }),
+    )
 }
 
 #[tauri::command]
@@ -163,20 +248,35 @@ pub fn revoke_runtime_permissions(
     state: State<'_, RuntimeWorkerState>,
     permissions: State<'_, crate::permissions::PermissionState>,
 ) -> Result<(), String> {
-    *permissions.mode.lock().map_err(|_| "permission_state_poisoned")? = crate::permissions::PermissionMode::Preview;
-    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
-    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
+    *permissions
+        .mode
+        .lock()
+        .map_err(|_| "permission_state_poisoned")? = crate::permissions::PermissionMode::Preview;
+
+    let mut child = state
+        .child
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
+    let mut stdin = state
+        .stdin
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
     reap(&mut child, &mut stdin)?;
+
     if child.is_none() {
         let _ = app.emit("xiaoshen://runtime-permission-revoked", ());
         return Ok(());
     }
-    send(stdin.as_mut().ok_or("runtime_worker_stdin_unavailable")?,
-        json!({"version":1,"command":"revoke_permissions"}))?;
+
+    send(
+        stdin
+            .as_mut()
+            .ok_or("runtime_worker_stdin_unavailable")?,
+        json!({"version": 1, "command": "revoke_permissions"}),
+    )?;
     let _ = app.emit("xiaoshen://runtime-permission-revoked", ());
     Ok(())
 }
-
 
 pub fn respond_runtime_approval(
     state: State<'_, RuntimeWorkerState>,
@@ -186,12 +286,31 @@ pub fn respond_runtime_approval(
     if request_id.is_empty() || request_id.len() > 128 {
         return Err("invalid_approval_request_id".into());
     }
-    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
-    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
+
+    let mut child = state
+        .child
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
+    let mut stdin = state
+        .stdin
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
     reap(&mut child, &mut stdin)?;
-    if child.is_none() { return Ok(false); }
-    send(stdin.as_mut().ok_or("runtime_worker_stdin_unavailable")?,
-        json!({"version":1,"command":"approval_response","request_id":request_id,"approved":approved}))?;
+    if child.is_none() {
+        return Ok(false);
+    }
+
+    send(
+        stdin
+            .as_mut()
+            .ok_or("runtime_worker_stdin_unavailable")?,
+        json!({
+            "version": 1,
+            "command": "approval_response",
+            "request_id": request_id,
+            "approved": approved
+        }),
+    )?;
     Ok(true)
 }
 
@@ -205,41 +324,84 @@ pub fn set_runtime_task(
     if task_id.trim().is_empty() || task_id.len() > 128 {
         return Err("invalid_runtime_task_id".into());
     }
+
     let command = match action.as_str() {
-        "start" if !title.trim().is_empty() && title.len() <= 512 =>
-            json!({"version":1,"command":"task_start","task_id":task_id,"title":title}),
-        "complete" => json!({"version":1,"command":"task_complete","task_id":task_id}),
-        "interrupt" => json!({"version":1,"command":"task_interrupt","task_id":task_id}),
+        "start" if !title.trim().is_empty() && title.len() <= 512 => {
+            json!({
+                "version": 1,
+                "command": "task_start",
+                "task_id": task_id,
+                "title": title
+            })
+        }
+        "complete" => json!({
+            "version": 1,
+            "command": "task_complete",
+            "task_id": task_id
+        }),
+        "interrupt" => json!({
+            "version": 1,
+            "command": "task_interrupt",
+            "task_id": task_id
+        }),
         "start" => return Err("invalid_runtime_task_title".into()),
         _ => return Err("invalid_runtime_task_action".into()),
     };
-    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
-    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
+
+    let mut child = state
+        .child
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
+    let mut stdin = state
+        .stdin
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
     reap(&mut child, &mut stdin)?;
-    if child.is_none() { return Err("runtime_worker_not_connected".into()); }
-    send(stdin.as_mut().ok_or("runtime_worker_stdin_unavailable")?, command)
+    if child.is_none() {
+        return Err("runtime_worker_not_connected".into());
+    }
+
+    send(
+        stdin
+            .as_mut()
+            .ok_or("runtime_worker_stdin_unavailable")?,
+        command,
+    )
 }
 
 #[tauri::command]
 pub fn stop_runtime_worker(
     state: State<'_, RuntimeWorkerState>,
 ) -> Result<(), String> {
-    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
-    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
+    let mut child = state
+        .child
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
+    let mut stdin = state
+        .stdin
+        .lock()
+        .map_err(|_| "runtime_worker_lock_failed")?;
+
     if let Some(input) = stdin.as_mut() {
-        let _ = send(input, json!({"version":1,"command":"shutdown"}));
+        let _ = send(input, json!({"version": 1, "command": "shutdown"}));
     }
     stdin.take();
+
     if let Some(mut process) = child.take() {
         let mut exited = false;
         for _ in 0..20 {
             match process.try_wait() {
-                Ok(Some(_)) => { exited = true; break; }
+                Ok(Some(_)) => {
+                    exited = true;
+                    break;
+                }
                 Ok(None) => thread::sleep(Duration::from_millis(100)),
                 Err(_) => break,
             }
         }
-        if !exited { let _ = process.kill(); }
+        if !exited {
+            let _ = process.kill();
+        }
         let _ = process.wait();
     }
     Ok(())
@@ -247,7 +409,9 @@ pub fn stop_runtime_worker(
 
 impl Drop for RuntimeWorkerState {
     fn drop(&mut self) {
-        if let Ok(stdin) = self.stdin.get_mut() { stdin.take(); }
+        if let Ok(stdin) = self.stdin.get_mut() {
+            stdin.take();
+        }
         if let Ok(child) = self.child.get_mut() {
             if let Some(mut process) = child.take() {
                 let _ = process.kill();
@@ -268,8 +432,17 @@ mod tests {
         bytes.extend_from_slice(b"\n{\"version\":1}\n");
         let mut reader = BufReader::new(Cursor::new(bytes));
         let mut line = Vec::new();
-        assert_eq!(read_bounded_line(&mut reader, &mut line).unwrap(), Some(false));
-        assert_eq!(read_bounded_line(&mut reader, &mut line).unwrap(), Some(true));
-        assert_eq!(std::str::from_utf8(&line).unwrap(), "{\"version\":1}\n");
+        assert_eq!(
+            read_bounded_line(&mut reader, &mut line).unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            read_bounded_line(&mut reader, &mut line).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            std::str::from_utf8(&line).unwrap(),
+            "{\"version\":1}\n"
+        );
     }
 }
