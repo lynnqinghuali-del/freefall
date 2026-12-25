@@ -93,6 +93,7 @@ class CompanionRuntimeWorker:
                     self._task["permission_generation"] = snapshot.generation
                     self.events.publish("task.state", task=self._task)
                 self.events.publish(
+                    "permission.changed",
                     mode=snapshot.mode,
                     scope=snapshot.scope,
                     granted=snapshot.granted,
