@@ -6,7 +6,8 @@
 
 - 简体中文桌面界面。
 - Tauri v2 最小窗口 capability（仅 `core:default`，不授予屏幕采集或输入控制权限）。
-- Tauri Rust command IPC（`get_companion_status`、`get_runtime_snapshot`、`get_recent_tasks`）只读接口验证。
+- Tauri Rust command IPC（状态、Runtime 快照、任务历史与语音设置）接口验证。
+- 中文语音指令设置开关，默认关闭；设置保存在应用配置目录。当前只保存启用意向，语音引擎未接入，因此不会访问麦克风或后台监听。
 - 无真实任务提交、无屏幕/音频采集、无鼠标键盘注入。
 - 浏览器预览模式可以显示静态界面，但不能证明 Tauri IPC 工作。
 
@@ -29,7 +30,7 @@ npm.cmd run tauri -- dev
 3. 关闭窗口后进程正常退出。
 4. 不应出现 Freefall Brain、屏幕共享提示或任何键鼠动作。
 
-当前三个 Rust 命令只返回明确的未接入状态；Runtime 和历史存储尚未连接，不会伪造在线状态或历史记录。
+Runtime 和历史存储尚未连接，不会伪造在线状态或历史记录。语音开关目前仅保存用户偏好，不代表语音识别已启动。
 
 前端构建检查：
 
