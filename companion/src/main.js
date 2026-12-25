@@ -112,8 +112,8 @@ listen("xiaoshen://approval-request", (event) => {
   approvalOverlay.hidden = false;
   document.querySelector("#approval-deny").focus();
   window.setTimeout(() => {
-    if (activeApproval?.requestId === request.requestId) answerApproval(false);
-  }, Math.max(1, request.expiresInS || 90) * 1000);
+    if (activeApproval?.request_id === request.request_id) answerApproval(false);
+  }, Math.max(1, request.expires_in_s || 90) * 1000);
 }).catch(() => {});
 
 const status = document.querySelector("#native-status");
