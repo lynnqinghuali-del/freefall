@@ -37,7 +37,7 @@ class CompanionCommand:
         if type(value.get("version")) is not int or value["version"] != PROTOCOL_VERSION:
             raise CompanionProtocolError("unsupported_protocol_version")
         command = value.get("command")
-        if command not in COMMANDS:
+        if not isinstance(command, str) or command not in COMMANDS:
             raise CompanionProtocolError("invalid_command")
         if command == "shutdown":
             if set(value) != {"version", "command"}:
@@ -54,7 +54,7 @@ class CompanionCommand:
 
 
 def encode_event(event: str, *, sequence: int, data: dict[str, Any]) -> str:
-    if event not in {"session.closing", "session.closed", "brain.log", "approval.request", "approval.expired"}:
+    if not isinstance(event, str) or event not in {"session.closing", "session.closed", "brain.log", "approval.request", "approval.expired"}:
         raise CompanionProtocolError("invalid_event")
     if type(sequence) is not int or sequence < 1:
         raise CompanionProtocolError("invalid_sequence")
