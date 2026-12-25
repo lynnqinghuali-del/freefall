@@ -14,8 +14,7 @@ import threading
 from typing import Any
 
 from .companion_protocol import CompanionCommand, CompanionProtocolError, PROTOCOL_VERSION
-from .host import RuntimeEventBus, ApprovalBroker
-from .permissions import PermissionManager
+from .host import build_host_runtime
 from .session import RuntimeSession
 from ..clock import SessionClock
 
@@ -23,10 +22,12 @@ from ..clock import SessionClock
 class CompanionRuntimeWorker:
     def __init__(self) -> None:
         self.clock = SessionClock()
-        self.events = RuntimeEventBus(self.clock)
-        self.permissions = PermissionManager(mode="preview", scope="session")
-        self.approvals = ApprovalBroker(self.events)
-        self.session = RuntimeSession(events=self.events, approvals=self.approvals, permissions=self.permissions)
+        self.host = build_host_runtime(self.clock, permission_mode="preview")
+        self.events = self.host.events
+        self.permissions = self.host.permissions
+        self.approvals = self.host.approvals
+        self.session = RuntimeSession()
+        self.host.attach(self.session)
         self._write_lock = threading.Lock()
         self._sequence = 0
         self._task: dict[str, Any] | None = None
