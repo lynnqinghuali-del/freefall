@@ -87,3 +87,27 @@ footer { margin-top: 24px; color: #596a80; font-size: 10px; }
 .approval-actions button { min-height: 42px; padding: 0 18px; border-radius: 10px; }
 .approval-deny { background: transparent; border: 1px solid var(--border, #596273); color: inherit; }
 .approval-dialog small { display: block; margin-top: 14px; color: var(--muted, #aab4c4); }
+
+
+.permission-panel label {
+  display: block;
+  margin: 16px 0 8px;
+  color: #aab8c9;
+  font-size: 12px;
+}
+.permission-panel select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border, rgba(255,255,255,.14));
+  border-radius: 10px;
+  color: inherit;
+  background: var(--panel, #171d29);
+  font: inherit;
+}
+.permission-panel select:focus-visible {
+  outline: 2px solid #9be7df;
+  outline-offset: 2px;
+}
+.permission-panel select:disabled { opacity: .6; cursor: wait; }
+.permission-panel .voice-meta { line-height: 1.6; }
