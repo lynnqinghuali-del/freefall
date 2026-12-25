@@ -36,13 +36,13 @@ class WorkerCommand:
             raise ProtocolError("invalid_json") from exc
         if not isinstance(value, dict):
             raise ProtocolError("message_must_be_object")
-        if value.get("version") != PROTOCOL_VERSION:
+        if type(value.get("version")) is not int or value.get("version") != PROTOCOL_VERSION:
             raise ProtocolError("unsupported_protocol_version")
         request_id = value.get("request_id")
         if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
             raise ProtocolError("invalid_request_id")
         command = value.get("command")
-        if command not in COMMANDS:
+        if not isinstance(command, str) or command not in COMMANDS:
             raise ProtocolError("invalid_command")
         stt = value.get("stt")
         language = value.get("language", "zh")
