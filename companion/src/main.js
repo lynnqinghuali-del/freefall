@@ -297,7 +297,7 @@ let lastVoiceError = "";
 let lastVoiceErrorCode = "";
 let voiceShutdownRequested = false;
 // Render actual worker state and transcripts; a saved preference is not proof of listening.
-listen("xiaoshen://voice-worker", (event) => {
+const voiceWorkerListenerReady = listen("xiaoshen://voice-worker", (event) => {
   const message = event.payload || {};
   if (message.event === "state") {
     const active = message.state === "listening" || message.state === "starting";
@@ -352,7 +352,7 @@ listen("xiaoshen://voice-worker", (event) => {
   }
 }).catch(() => {});
 
-listen("xiaoshen://voice-worker-output-closed", async () => {
+const voiceWorkerOutputClosedListenerReady = listen("xiaoshen://voice-worker-output-closed", async () => {
   // A closed stdout pipe is not proof that the child exited. Ask Rust to
   // reap/check the actual process before presenting an exit state.
   try {
@@ -371,6 +371,9 @@ listen("xiaoshen://voice-worker-output-closed", async () => {
 }).catch(() => {});
 
 try {
+  // Do not start a child until both event subscriptions are installed; the
+  // worker can emit ready/state/error immediately after the Tauri command.
+  await Promise.all([voiceWorkerListenerReady, voiceWorkerOutputClosedListenerReady]);
   const [appStatus, runtime, history, voiceSetting] = await Promise.all([
     invoke("get_companion_status"),
     invoke("get_runtime_snapshot"),
