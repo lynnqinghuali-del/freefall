@@ -75,3 +75,84 @@ class HostPrinter:
 
     def raw(self, message: str) -> None:
         self(message)
+
+
+
+class ApprovalBroker:
+    """Bridge SafetyGate confirmation requests to an interactive desktop host.
+
+    A request is allowed only after the host resolves its request id with
+    approved=True. Missing listeners, timeouts, cancellation and shutdown all
+    fail closed (deny).
+    """
+
+    def __init__(self, events: RuntimeEventBus, timeout_s: float = 90.0):
+        self.events = events
+        self.timeout_s = max(0.1, timeout_s)
+        self._pending: dict[str, Any] = {}
+        self._lock = threading.RLock()
+        self._closed = False
+
+    async def confirm(self, command, verdict) -> bool:
+        import asyncio
+        import uuid
+
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        request_id = uuid.uuid4().hex
+        with self._lock:
+            if self._closed:
+                return False
+            self._pending[request_id] = (loop, future)
+
+        from ..typed_text import scrub_obj
+
+        self.events.publish(
+            "approval.request",
+            request_id=request_id,
+            command={
+                "verb": getattr(command, "verb", "unknown"),
+                "args": scrub_obj(getattr(command, "args", {})),
+            },
+            reason=scrub_typed(getattr(verdict, "reason", "This action needs confirmation.")),
+            expires_in_s=self.timeout_s,
+        )
+        try:
+            return bool(await asyncio.wait_for(future, timeout=self.timeout_s))
+        except asyncio.TimeoutError:
+            self.events.publish("approval.expired", request_id=request_id)
+            return False
+        except asyncio.CancelledError:
+            raise
+        finally:
+            with self._lock:
+                self._pending.pop(request_id, None)
+
+    def resolve(self, request_id: str, approved: bool) -> bool:
+        """Resolve one pending request. Returns False for unknown/stale ids."""
+        with self._lock:
+            pending = self._pending.get(request_id)
+        if pending is None:
+            return False
+        loop, future = pending
+
+        def finish() -> None:
+            if not future.done():
+                future.set_result(bool(approved))
+
+        try:
+            loop.call_soon_threadsafe(finish)
+            return True
+        except RuntimeError:
+            return False
+
+    def close(self) -> None:
+        """Deny every pending approval and reject future requests."""
+        with self._lock:
+            self._closed = True
+            pending = tuple(self._pending.values())
+        for loop, future in pending:
+            try:
+                loop.call_soon_threadsafe(lambda f=future: None if f.done() else f.set_result(False))
+            except RuntimeError:
+                continue
