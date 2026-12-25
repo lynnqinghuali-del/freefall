@@ -53,6 +53,16 @@ class CompanionRuntimeWorker:
             "data": event.data,
         })
 
+    def _interrupt_current_task(self, reason: str) -> None:
+        if self._task is None:
+            return
+        self._task["state"] = "interrupted"
+        self._task["interrupt_reason"] = reason
+        self._tasks.append(self._task)
+        self._tasks = self._tasks[-100:]
+        self.events.publish("task.state", task=self._task)
+        self._task = None
+
     def snapshot(self) -> dict[str, Any]:
         permission = self.permissions.snapshot()
         return {
@@ -93,6 +103,15 @@ class CompanionRuntimeWorker:
                     self._task["execution_enabled"] = snapshot.granted
                     self._task["permission_generation"] = snapshot.generation
                     self.events.publish("task.state", task=self._task)
+                if snapshot.mode == "preview":
+                    cleanup_errors = asyncio.run(self.session.stop_execution())
+                    self._interrupt_current_task("permission_preview")
+                    self.events.publish(
+                        "runtime.stop_requested",
+                        reason="permission_preview",
+                        release_all_inputs=True,
+                        cleanup_errors=cleanup_errors,
+                    )
                 self.events.publish(
                     "permission.changed",
                     mode=snapshot.mode,
@@ -105,13 +124,7 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("unknown_field")
                 snapshot = self.permissions.revoke()
                 cleanup_errors = asyncio.run(self.session.stop_execution())
-                if self._task is not None:
-                    self._task["state"] = "interrupted"
-                    self._task["interrupt_reason"] = "permission_revoked"
-                    self._tasks.append(self._task)
-                    self._tasks = self._tasks[-100:]
-                    self.events.publish("task.state", task=self._task)
-                    self._task = None
+                self._interrupt_current_task("permission_revoked")
                 self.events.publish("permission.changed", mode=snapshot.mode,
                     scope=snapshot.scope, granted=False, generation=snapshot.generation)
                 self.events.publish("runtime.stop_requested", reason="permission_revoked",
