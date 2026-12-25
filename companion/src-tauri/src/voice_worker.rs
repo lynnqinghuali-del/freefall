@@ -38,6 +38,15 @@ pub fn start_voice_worker(
 ) -> Result<VoiceWorkerStatus, String> {
     let mut child_slot = state.child.lock().map_err(|_| "语音进程锁异常".to_string())?;
     let mut stdin_slot = state.stdin.lock().map_err(|_| "语音输入锁异常".to_string())?;
+    // Reap a worker that exited between UI polls before deciding it is still running.
+    let exited = match child_slot.as_mut() {
+        Some(process) => process.try_wait().map_err(|e| format!("检查语音进程状态失败：{e}"))?.is_some(),
+        None => false,
+    };
+    if exited {
+        child_slot.take();
+        stdin_slot.take();
+    }
     if child_slot.is_some() {
         return Ok(VoiceWorkerStatus { running: true, detail: "语音工作进程已运行".into() });
     }
@@ -93,12 +102,26 @@ fn stop_locked(child: &mut Option<Child>, stdin: &mut Option<ChildStdin>) -> Res
             "version": 1, "request_id": "companion-stop", "command": "shutdown"
         }));
     }
+    // Closing stdin also releases a worker blocked waiting for its next command.
     stdin.take();
     if let Some(mut process) = child.take() {
-        if process.wait().is_err() {
-            let _ = process.kill();
-            let _ = process.wait();
+        // Never let a hung recognizer freeze the Companion window on shutdown.
+        // Give the worker a short graceful-exit window, then terminate it.
+        let mut exited = false;
+        for _ in 0..30 {
+            match process.try_wait() {
+                Ok(Some(_)) => {
+                    exited = true;
+                    break;
+                }
+                Ok(None) => thread::sleep(std::time::Duration::from_millis(100)),
+                Err(_) => break,
+            }
         }
+        if !exited {
+            let _ = process.kill();
+        }
+        let _ = process.wait();
     }
     Ok(())
 }
