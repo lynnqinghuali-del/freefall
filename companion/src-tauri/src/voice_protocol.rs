@@ -62,6 +62,9 @@ impl WorkerRequest {
             if stt.is_empty() || stt.len() > 256 {
                 return Err(ProtocolError::InvalidSttSpec);
             }
+            if language.is_empty() || language.len() > 16 {
+                return Err(ProtocolError::InvalidLanguage);
+            }
         }
         Ok(())
     }
@@ -114,5 +117,8 @@ mod tests {
         request.version = PROTOCOL_VERSION;
         request.request_id.clear();
         assert_eq!(request.validate(), Err(ProtocolError::InvalidRequestId));
+        request.request_id = "r".into();
+        request.command = WorkerCommand::Start { stt: "fake:ok".into(), language: "".into() };
+        assert_eq!(request.validate(), Err(ProtocolError::InvalidLanguage));
     }
 }
