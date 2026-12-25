@@ -98,15 +98,30 @@ async def run_worker(
             stt = (stt_factory or make_stt)(command.stt, cfg)
             if missing_key(stt):
                 raise RuntimeError("speech_to_text_key_missing")
+            # Use Freefall's configured language-model decider to determine
+            # whether speech is addressed to the assistant and whether a
+            # partial utterance is already an actionable request.
+            from ..decide import get_decider
+            from ..cli import _key_vendor
+
+            decider_spec = cfg.decider
+            key_vendor = _key_vendor(decider_spec)
+            if key_vendor is not None and cfg.api_key(key_vendor) is None:
+                decider_spec = "local"
+            decider = get_decider(decider_spec, cfg)
+
             from .voice import VoicePipeline
 
             def partial(text: str) -> None:
                 event("transcript", request_id=command.request_id, text=text, final=False)
 
+            def intent(text: str) -> None:
+                event("intent", request_id=command.request_id, text=text, final=False)
+
             def final(text: str) -> None:
                 event("transcript", request_id=command.request_id, text=text, final=True)
 
-            pipeline = VoicePipeline(stt, None, on_intent=partial, on_final=final)
+            pipeline = VoicePipeline(stt, decider, on_intent=intent, on_final=final)
 
             async def listen() -> None:
                 try:
