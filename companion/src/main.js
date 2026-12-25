@@ -158,6 +158,8 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     statePill.textContent = data.desktop_control_enabled ? "执行适配器已启用" : "安全预览（未接入桌面执行）";
     taskState.textContent = data.task?.title || "Runtime Worker 已连接";
     taskDetail.textContent = data.detail || "当前仅提供权限与任务会话管理，桌面操作尚未启用。";
+    historyCard.querySelector("small").textContent =
+      data.recentTasks?.length ? "当前会话 " + data.recentTasks.length + " 条记录" : "暂无任务记录";
     if (data.permission) {
       renderPermissionSetting({
         mode: data.permission.mode,
@@ -176,6 +178,9 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
   } else if (message.event === "task.state") {
     taskState.textContent = data.task?.title || "当前没有活动任务";
     taskDetail.textContent = "任务状态：" + (data.task?.state || "unknown");
+    if (Number.isInteger(data.recent_count)) {
+      historyCard.querySelector("small").textContent = "当前会话 " + data.recent_count + " 条记录";
+    }
   } else if (message.event === "runtime.error") {
     permissionRuntimeNote.textContent = "Runtime Worker：" + (data.error || "未知错误");
   }
