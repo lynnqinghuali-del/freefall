@@ -29,6 +29,7 @@ def build_brain_factory(
     front_app=None,
     confirmations: bool = True,
     show_events: bool = True,
+    permission_manager=None,
 ) -> Callable[[], "Brain"]:
     """Return a per-task Brain factory with a fresh safety gate per Brain.
 
@@ -46,6 +47,7 @@ def build_brain_factory(
             timeout_s=cfg.risk_timeout_s,
             mode=cfg.risk_check,
             confirm=confirm,
+            permission_manager=permission_manager,
             live=live,
             confirmations=confirmations,
             fast_path=cfg.risk_fast_path,
