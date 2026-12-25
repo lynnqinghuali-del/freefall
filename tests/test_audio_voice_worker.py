@@ -71,7 +71,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         async def source():
             opened.set()
             try:
-                yield b"\\x00" * 960, 16000
+                yield b"\x00" * 960, 16000
                 await asyncio.Event().wait()
             finally:
                 closed.set()
@@ -162,7 +162,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         start = lambda request_id: json.dumps({
             "version": 1, "request_id": request_id, "command": "start",
             "stt": "fake:test", "language": "zh",
-        }) + "\\n"
+        }) + "\n"
         commands.put(start("first"))
         for _ in range(100):
             events = [json.loads(line) for line in output.getvalue().splitlines()]
