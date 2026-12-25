@@ -106,6 +106,125 @@ impl RuntimeState {
     }
 }
 
+/// Result of handling one runtime message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeMessageResult {
+    Accepted { task_id: u64 },
+    StateChanged(RuntimeState),
+    Ignored,
+    Rejected(RuntimeErrorCode),
+    Shutdown,
+}
+
+/// Deterministic coordinator state owned by the future runtime worker.
+///
+/// This type deliberately does not own a Client or call operating-system APIs.
+/// It validates session identity and lifecycle transitions before the worker
+/// forwards accepted tasks to the Freefall session.
+#[derive(Debug)]
+pub struct RuntimeCore {
+    session_id: SessionId,
+    state: RuntimeState,
+    next_task_id: u64,
+    shutdown: bool,
+}
+
+impl RuntimeCore {
+    pub fn new(session_id: impl Into<SessionId>) -> Self {
+        Self {
+            session_id: session_id.into(),
+            state: RuntimeState::Idle,
+            next_task_id: 1,
+            shutdown: false,
+        }
+    }
+
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub fn state(&self) -> RuntimeState {
+        self.state
+    }
+
+    pub fn is_shutdown(&self) -> bool {
+        self.shutdown
+    }
+
+    /// Apply a state transition and return the resulting state. Invalid
+    /// transitions leave the current state unchanged.
+    pub fn transition(&mut self, next: RuntimeState) -> Result<RuntimeState, RuntimeErrorCode> {
+        if self.shutdown {
+            return Err(RuntimeErrorCode::InvalidTransition);
+        }
+        if !self.state.allows(next) {
+            return Err(RuntimeErrorCode::InvalidTransition);
+        }
+        self.state = next;
+        Ok(self.state)
+    }
+
+    pub fn handle_control(&mut self, control: RuntimeControl) -> RuntimeMessageResult {
+        if self.shutdown {
+            return RuntimeMessageResult::Ignored;
+        }
+        match control {
+            RuntimeControl::Shutdown => {
+                self.shutdown = true;
+                self.state = RuntimeState::Stopped;
+                RuntimeMessageResult::Shutdown
+            }
+            RuntimeControl::Stop { session_id } => {
+                if session_id != self.session_id {
+                    return RuntimeMessageResult::Rejected(RuntimeErrorCode::StaleSession);
+                }
+                if self.state == RuntimeState::Stopped {
+                    return RuntimeMessageResult::Ignored;
+                }
+                self.state = RuntimeState::Stopped;
+                RuntimeMessageResult::StateChanged(self.state)
+            }
+            RuntimeControl::TakeOver { session_id } => {
+                if session_id != self.session_id {
+                    return RuntimeMessageResult::Rejected(RuntimeErrorCode::StaleSession);
+                }
+                if !matches!(
+                    self.state,
+                    RuntimeState::Executing
+                        | RuntimeState::Verifying
+                        | RuntimeState::AwaitingPermission
+                ) {
+                    return RuntimeMessageResult::Ignored;
+                }
+                self.state = RuntimeState::UserTakeover;
+                RuntimeMessageResult::StateChanged(self.state)
+            }
+        }
+    }
+
+    pub fn handle_command(&mut self, command: RuntimeCommand) -> RuntimeMessageResult {
+        if self.shutdown || self.state == RuntimeState::Stopped {
+            return RuntimeMessageResult::Rejected(RuntimeErrorCode::InvalidTransition);
+        }
+        match command {
+            RuntimeCommand::SubmitTask { session_id, task } => {
+                if session_id != self.session_id {
+                    return RuntimeMessageResult::Rejected(RuntimeErrorCode::StaleSession);
+                }
+                if task.trim().is_empty() || self.state != RuntimeState::Ready {
+                    return RuntimeMessageResult::Rejected(RuntimeErrorCode::InvalidTransition);
+                }
+                let task_id = self.next_task_id;
+                let Some(next) = self.next_task_id.checked_add(1) else {
+                    return RuntimeMessageResult::Rejected(RuntimeErrorCode::RuntimeFailure);
+                };
+                self.next_task_id = next;
+                RuntimeMessageResult::Accepted { task_id }
+            }
+        }
+    }
+}
+
 /// Monotonically numbered event envelope, scoped to a single session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventEnvelope {
@@ -285,6 +404,90 @@ mod tests {
             try_emit(&channels.events_tx, event),
             Err(TrySendError::Full(_))
         ));
+    }
+
+    #[test]
+    fn runtime_core_rejects_stale_session_commands() {
+        let mut core = RuntimeCore::new("active");
+        core.transition(RuntimeState::Connecting).unwrap();
+        core.transition(RuntimeState::Ready).unwrap();
+        assert_eq!(
+            core.handle_command(RuntimeCommand::SubmitTask {
+                session_id: "old".into(),
+                task: "do work".into(),
+            }),
+            RuntimeMessageResult::Rejected(RuntimeErrorCode::StaleSession)
+        );
+    }
+
+    #[test]
+    fn runtime_core_only_accepts_nonempty_tasks_when_ready() {
+        let mut core = RuntimeCore::new("s1");
+        assert_eq!(
+            core.handle_command(RuntimeCommand::SubmitTask {
+                session_id: "s1".into(),
+                task: "do work".into(),
+            }),
+            RuntimeMessageResult::Rejected(RuntimeErrorCode::InvalidTransition)
+        );
+        core.transition(RuntimeState::Connecting).unwrap();
+        core.transition(RuntimeState::Ready).unwrap();
+        assert_eq!(
+            core.handle_command(RuntimeCommand::SubmitTask {
+                session_id: "s1".into(),
+                task: "   ".into(),
+            }),
+            RuntimeMessageResult::Rejected(RuntimeErrorCode::InvalidTransition)
+        );
+        assert_eq!(
+            core.handle_command(RuntimeCommand::SubmitTask {
+                session_id: "s1".into(),
+                task: "do work".into(),
+            }),
+            RuntimeMessageResult::Accepted { task_id: 1 }
+        );
+    }
+
+    #[test]
+    fn runtime_core_takeover_and_stop_are_idempotent() {
+        let mut core = RuntimeCore::new("s1");
+        core.transition(RuntimeState::Connecting).unwrap();
+        core.transition(RuntimeState::Ready).unwrap();
+        core.transition(RuntimeState::Planning).unwrap();
+        core.transition(RuntimeState::Executing).unwrap();
+        assert_eq!(
+            core.handle_control(RuntimeControl::TakeOver { session_id: "s1".into() }),
+            RuntimeMessageResult::StateChanged(RuntimeState::UserTakeover)
+        );
+        assert_eq!(
+            core.handle_control(RuntimeControl::TakeOver { session_id: "s1".into() }),
+            RuntimeMessageResult::Ignored
+        );
+        assert_eq!(
+            core.handle_control(RuntimeControl::Stop { session_id: "s1".into() }),
+            RuntimeMessageResult::StateChanged(RuntimeState::Stopped)
+        );
+        assert_eq!(
+            core.handle_control(RuntimeControl::Stop { session_id: "s1".into() }),
+            RuntimeMessageResult::Ignored
+        );
+    }
+
+    #[test]
+    fn runtime_core_shutdown_is_terminal() {
+        let mut core = RuntimeCore::new("s1");
+        assert_eq!(
+            core.handle_control(RuntimeControl::Shutdown),
+            RuntimeMessageResult::Shutdown
+        );
+        assert!(core.is_shutdown());
+        assert_eq!(
+            core.handle_command(RuntimeCommand::SubmitTask {
+                session_id: "s1".into(),
+                task: "after shutdown".into(),
+            }),
+            RuntimeMessageResult::Rejected(RuntimeErrorCode::InvalidTransition)
+        );
     }
 
     #[test]
