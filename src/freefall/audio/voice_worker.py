@@ -110,6 +110,19 @@ async def run_worker(
                 decider_spec = "local"
             decider = get_decider(decider_spec, cfg)
 
+            # Expose model identities only; never send credentials or base URLs.
+            from ..config import split_spec
+            stt_vendor, stt_model = split_spec(command.stt)
+            planner_vendor, planner_model = split_spec(cfg.provider)
+            decider_vendor, decider_model = split_spec(decider_spec)
+            event(
+                "models",
+                request_id=command.request_id,
+                stt={"vendor": stt_vendor, "model": stt_model},
+                decider={"vendor": decider_vendor, "model": decider_model},
+                planner={"vendor": planner_vendor, "model": planner_model},
+            )
+
             from .voice import VoicePipeline
 
             def partial(text: str) -> None:
