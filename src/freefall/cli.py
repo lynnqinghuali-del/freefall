@@ -976,14 +976,15 @@ async def _run_async(args, cfg: Config) -> int:
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"freefall {__version__} | mode={mode} | session {tele.session_id}")
 
-    provider = get_provider(cfg.provider, cfg)
-    for note in cfg.kept_local:
-        out(f"note: {note}")
-    decider_spec = cfg.decider
-    if not _vendor_has_key(cfg, decider_spec):
-        out(f"decider {decider_spec}: key missing, using offline 'local' decider")
-        decider_spec = "local"
-    decider = get_decider(decider_spec, cfg)
+    from .runtime.models import build_model_runtime
+
+    model_runtime = build_model_runtime(
+        cfg,
+        key_available=lambda spec: _vendor_has_key(cfg, spec),
+        on_note=out,
+    )
+    provider, decider = model_runtime.provider, model_runtime.decider
+    decider_spec = model_runtime.decider_spec
     out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)}")
     tele.event(
         "session",
