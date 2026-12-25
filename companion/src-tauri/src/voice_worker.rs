@@ -120,7 +120,7 @@ fn decode_worker_event(bytes: &[u8]) -> Option<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_worker_event, write_start_commands};
+    use super::{decode_worker_event, validate_voice_config, write_start_commands};
 
     #[test]
     fn invalid_voice_config_is_rejected_before_worker_spawn() {
