@@ -55,6 +55,9 @@ app.innerHTML = `
         <option value="per_action">逐次授权（每次操作询问）</option>
         <option value="continuous">开放全部权限（当前会话持续授权）</option>
       </select>
+      <div class="permission-actions">
+        <button id="permission-revoke" type="button">立即撤销授权</button>
+      </div>
       <p id="permission-description" class="voice-description">默认不执行桌面操作。持续授权仅对普通操作免除重复确认；高风险操作仍需单独确认。</p>
       <p id="permission-runtime-note" class="voice-meta">权限偏好尚未读取。</p>
     </section>
@@ -138,6 +141,45 @@ const statePill = document.querySelector(".state-pill");
 const taskState = document.querySelector(".empty-state strong");
 const taskDetail = document.querySelector(".empty-state p");
 const historyCard = document.querySelector(".quick-card");
+
+listen("xiaoshen://runtime-worker", (event) => {
+  const message = event.payload || {};
+  const data = message.data || {};
+  if (message.event === "runtime.ready" || message.event === "runtime.snapshot") {
+    connection.textContent = data.connected ? "Runtime Worker 已连接" : "Runtime Worker 已断开";
+    statePill.textContent = data.desktop_control_enabled ? "执行适配器已启用" : "安全预览（未接入桌面执行）";
+    taskState.textContent = data.task?.title || "Runtime Worker 已连接";
+    taskDetail.textContent = data.detail || "当前仅提供权限与任务会话管理，桌面操作尚未启用。";
+    if (data.permission) {
+      renderPermissionSetting({
+        mode: data.permission.mode,
+        message: "Python Runtime 已同步当前会话权限；桌面执行适配器仍关闭。"
+      });
+    }
+  } else if (message.event === "permission.changed") {
+    renderPermissionSetting({
+      mode: data.mode,
+      message: data.granted
+        ? "权限已同步到 Python Runtime 当前会话。"
+        : "当前会话已回到安全预览模式。"
+    });
+  } else if (message.event === "runtime.stop_requested") {
+    taskDetail.textContent = "权限已撤销：运行时已收到停止与释放输入请求。";
+  } else if (message.event === "task.state") {
+    taskState.textContent = data.task?.title || "当前没有活动任务";
+    taskDetail.textContent = "任务状态：" + (data.task?.state || "unknown");
+  } else if (message.event === "runtime.error") {
+    permissionRuntimeNote.textContent = "Runtime Worker：" + (data.error || "未知错误");
+  }
+}).catch(() => {});
+
+listen("xiaoshen://runtime-worker-closed", () => {
+  connection.textContent = "Runtime Worker 已断开";
+  statePill.textContent = "安全预览模式";
+  permissionMode.value = "preview";
+  permissionState.textContent = "安全预览";
+  permissionRuntimeNote.textContent = "Runtime Worker 已退出；权限不再有效。";
+}).catch(() => {});
 const voiceToggle = document.querySelector("#voice-enabled");
 const voiceLabel = document.querySelector("#voice-switch-label");
 const voiceDescription = document.querySelector("#voice-description");
@@ -175,11 +217,31 @@ permissionMode.addEventListener("change", async () => {
 
 async function loadPermissionSetting() {
   try {
-    renderPermissionSetting(await invoke("get_permission_mode"));
+    const setting = await invoke("get_permission_mode");
+    renderPermissionSetting(setting);
+    const worker = await invoke("start_runtime_worker", { permissionMode: setting.mode });
+    permissionRuntimeNote.textContent = worker.detail;
   } catch (error) {
-    permissionRuntimeNote.textContent = "无法读取权限设置：" + String(error);
+    permissionRuntimeNote.textContent = "Runtime Worker 启动失败；桌面执行保持关闭：" + String(error);
   }
 }
+
+document.querySelector("#permission-revoke").addEventListener("click", async () => {
+  const button = document.querySelector("#permission-revoke");
+  button.disabled = true;
+  try {
+    await invoke("revoke_runtime_permissions");
+    permissionMode.value = "preview";
+    renderPermissionSetting({
+      mode: "preview",
+      message: "已发送立即撤销指令；普通执行权限已关闭，输入释放信号已发送。"
+    });
+  } catch (error) {
+    permissionRuntimeNote.textContent = "撤销授权失败：" + String(error);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 
 function renderVoiceSetting(setting) {
