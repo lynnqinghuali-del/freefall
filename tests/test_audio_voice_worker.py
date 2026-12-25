@@ -35,7 +35,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
                 output,
                 source_factory=source,
                 stt_factory=lambda spec, cfg: _FakeSTT(),
-                config_loader=lambda spec, language: SimpleNamespace(decider="local", api_key=lambda vendor: None),
+                config_loader=lambda spec, language: SimpleNamespace(decider="local", provider="openai:gpt-test", api_key=lambda vendor: None),
             ),
             timeout=2,
         )
@@ -81,6 +81,11 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         states = [event.get("state") for event in events if event["event"] == "state"]
         self.assertIn("starting", states)
         self.assertIn("listening", states)
+        model_events = [event for event in events if event["event"] == "models"]
+        self.assertEqual(len(model_events), 1)
+        self.assertEqual(model_events[0]["stt"]["vendor"], "fake")
+        self.assertEqual(model_events[0]["decider"]["vendor"], "local")
+        self.assertEqual(model_events[0]["planner"]["vendor"], "openai")
         self.assertGreaterEqual(states.count("disabled"), 2)
         self.assertTrue(any(event["event"] == "stopped" and event.get("request_id") == "stop-1"
                             for event in events))
