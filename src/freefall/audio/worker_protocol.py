@@ -61,7 +61,7 @@ class WorkerCommand:
 
 
 def encode_event(event: str, *, request_id: str | None = None, **fields: Any) -> str:
-    if event not in {"ready", "state", "transcript", "error", "stopped"}:
+    if event not in {"ready", "state", "transcript", "intent", "error", "stopped"}:
         raise ProtocolError("invalid_event")
     payload = {"version": PROTOCOL_VERSION, "event": event, **fields}
     if request_id is not None:
