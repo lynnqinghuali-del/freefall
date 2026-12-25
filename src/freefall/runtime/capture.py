@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable
 
 from ..clock import SessionClock
 from ..config import Config
@@ -21,7 +21,7 @@ class CaptureRuntime:
     """One session's display, capture backend, frame ring and capture loop."""
 
     display: DisplayGeometry
-    backend: object
+    backend: Any
     ring: FrameRing
     capturer: Capturer
 
