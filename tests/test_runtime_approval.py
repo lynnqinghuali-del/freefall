@@ -20,6 +20,8 @@ def test_approval_broker_emits_request_and_accepts_explicit_approval():
 
         request = next(event for event in received if event.type == "approval.request")
         assert request.data["command"]["verb"] == "press"
+        assert request.data["verb"] == "press"
+        assert request.data["summary"]
         assert request.data["reason"] == "submit a form"
         assert broker.resolve(request.data["request_id"], True) is True
         assert await pending is True
