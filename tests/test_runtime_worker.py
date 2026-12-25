@@ -1,0 +1,73 @@
+import asyncio
+import io
+import json
+from contextlib import redirect_stdout
+
+from freefall.runtime.worker import CompanionRuntimeWorker
+
+
+def command(name, **fields):
+    return json.dumps({"version": 1, "command": name, **fields})
+
+
+def test_worker_starts_preview_only_and_syncs_permission_mode():
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = CompanionRuntimeWorker()
+        before = worker.snapshot()["data"]
+        assert before["permission"]["mode"] == "preview"
+        assert before["desktop_control_enabled"] is False
+
+        assert worker.handle(command(
+            "set_permission_mode", mode="continuous", scope="session"
+        ))
+        after = worker.snapshot()["data"]
+        assert after["permission"]["mode"] == "continuous"
+        assert after["permission"]["scope"] == "session"
+        assert after["permission"]["granted"] is True
+        assert after["desktop_control_enabled"] is False
+        asyncio.run(worker.session.close())
+        worker._closed = True
+
+
+def test_worker_tracks_active_completed_and_interrupted_tasks():
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = CompanionRuntimeWorker()
+        assert worker.handle(command("task_start", task_id="task-1", title="整理文件"))
+        assert worker.snapshot()["data"]["task"]["state"] == "active"
+
+        assert worker.handle(command("task_start", task_id="task-2", title="继续研究"))
+        recent = worker.snapshot()["data"]["recent_tasks"]
+        assert recent[-1]["task_id"] == "task-1"
+        assert recent[-1]["state"] == "interrupted"
+
+        assert worker.handle(command("task_complete", task_id="task-2"))
+        assert worker.snapshot()["data"]["task"] is None
+        assert worker.snapshot()["data"]["recent_tasks"][-1]["state"] == "completed"
+        worker.close()
+
+
+def test_worker_revoke_returns_to_preview_and_emits_stop_signal():
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = CompanionRuntimeWorker()
+        worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
+        assert worker.handle(command("revoke_permissions"))
+        data = worker.snapshot()["data"]
+        assert data["permission"]["mode"] == "preview"
+        assert data["permission"]["granted"] is False
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        assert any(item.get("event") == "runtime.stop_requested" for item in events)
+        worker.close()
+
+
+def test_worker_rejects_unknown_modes_and_mismatched_task_ids():
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = CompanionRuntimeWorker()
+        assert worker.handle(command("set_permission_mode", mode="unrestricted", scope="session"))
+        assert worker.handle(command("task_complete", task_id="not-current"))
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        assert any(item.get("event") == "runtime.error" for item in events)
+        worker.close()
