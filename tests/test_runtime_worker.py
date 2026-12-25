@@ -74,3 +74,28 @@ def test_worker_rejects_unknown_modes_and_mismatched_task_ids():
         events = [json.loads(line) for line in output.getvalue().splitlines()]
         assert any(item.get("event") == "runtime.error" for item in events)
         worker.close()
+
+
+def test_worker_routes_explicit_approval_response_to_session_broker():
+    import asyncio
+    from types import SimpleNamespace
+
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = CompanionRuntimeWorker()
+
+        async def run():
+            pending = asyncio.create_task(worker.approvals.confirm(
+                SimpleNamespace(verb="press", args={"keys": ["enter"]}),
+                SimpleNamespace(reason="submit form"),
+            ))
+            await asyncio.sleep(0)
+            events = [json.loads(line) for line in output.getvalue().splitlines()]
+            request = next(item for item in events if item.get("event") == "approval.request")
+            assert worker.handle(command(
+                "approval_response", request_id=request["data"]["request_id"], approved=True
+            ))
+            assert await pending is True
+
+        asyncio.run(run())
+        worker.close()
