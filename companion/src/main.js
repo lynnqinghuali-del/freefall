@@ -122,11 +122,20 @@ listen("xiaoshen://voice-worker", (event) => {
   }
 }).catch(() => {});
 
-listen("xiaoshen://voice-worker-exit", () => {
-  voiceToggle.checked = false;
-  voiceLabel.textContent = "已停止";
-  voiceEngineStatus.textContent = "语音服务：进程已退出";
-  voiceDescription.textContent = "语音工作进程已退出。请检查 Python 环境、Freefall 安装和错误日志后重试。";
+listen("xiaoshen://voice-worker-output-closed", async () => {
+  // A closed stdout pipe is not proof that the child exited. Ask Rust to
+  // reap/check the actual process before presenting an exit state.
+  try {
+    const setting = await invoke("get_voice_setting");
+    renderVoiceSetting(setting);
+    if (!setting.enabled) {
+      voiceLabel.textContent = "已停止";
+      voiceEngineStatus.textContent = "语音服务：进程已退出";
+      voiceDescription.textContent = "语音工作进程已退出。请检查 Python 环境、Freefall 安装和错误日志后重试。";
+    }
+  } catch (_) {
+    voiceDescription.textContent = "语音输出通道已关闭，暂时无法确认工作进程状态。";
+  }
 }).catch(() => {});
 
 try {
