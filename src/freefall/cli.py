@@ -954,11 +954,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
     from .brain import Brain, BrainConfig, Printer, RunResult, timing_table
-    from .capture.backends import make_backend
-    from .capture.capturer import Capturer
-    from .capture.displays import cursor_position, pick_display
-    from .capture.gate import ChangeGate
-    from .capture.ring import FrameRing
+    from .capture.displays import cursor_position
     from .clock import SessionClock
     from .providers import get_provider
     from .providers._http import aclose_all
@@ -993,13 +989,6 @@ async def _run_async(args, cfg: Config) -> int:
         config={k: v for k, v in cfg.public_dict().items() if k not in {"key_envs", "base_urls"}},
     )
 
-    try:
-        display = pick_display(cfg.display)
-        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
-    except Exception as exc:
-        out(f"capture unavailable: {exc}")
-        tele.close()
-        return 2
     killswitch = KillSwitch()
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
@@ -1011,24 +1000,28 @@ async def _run_async(args, cfg: Config) -> int:
         killswitch.trigger("screen capture failed")
         call_soon(executor.release_all)
 
-    ring = FrameRing(cfg.ring_size)
-    capturer = Capturer(
-        backend,
-        display,
-        clock,
-        ring,
-        fps=cfg.fps,
-        max_edge=cfg.max_edge,
-        jpeg_quality=cfg.jpeg_quality,
-        gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
-        on_capture_lost=capture_lost,
-    )
-    unit = "px" if sys.platform == "win32" else "pt"
+    try:
+        from .runtime.capture import build_capture_runtime
+
+        capture = build_capture_runtime(
+            cfg,
+            display_index=cfg.display,
+            capture_backend=args.capture_backend,
+            clock=clock,
+            on_capture_lost=capture_lost,
+        )
+    except Exception as exc:
+        out(f"capture unavailable: {exc}")
+        tele.close()
+        return 2
+    display, backend, ring, capturer = capture.display, capture.backend, capture.ring, capture.capturer
     out(
-        f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "
-        f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated"
+        capture.description.replace(
+            ", change-gated",
+            f", <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated",
+        )
     )
-    capturer.start()
+    capture.start()
 
     def new_gate() -> SafetyGate:
         return SafetyGate(
