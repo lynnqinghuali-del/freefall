@@ -1,0 +1,9 @@
+# Companion frontend
+node_modules/
+dist/
+
+# Tauri / Rust generated files
+src-tauri/target/
+src-tauri/gen/
+
+# Keep lockfiles tracked for reproducible installs/builds.
