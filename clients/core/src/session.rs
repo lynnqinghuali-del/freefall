@@ -88,7 +88,7 @@ fn another_freefall(error: String) -> String {
 }
 
 /// Drains the user's input since the last call (the OS monitor).
-pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
+pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent> + Send>;
 
 /// A key name as the planner reads it: Return or Space, under any alias.
 fn submit_key(key: &str) -> Option<&'static str> {
