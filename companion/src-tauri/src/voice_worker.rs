@@ -1,0 +1,117 @@
+//! Owns the Freefall Python voice worker process for the Companion UI.
+use serde::Serialize;
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::Mutex,
+    thread,
+};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Default)]
+pub struct VoiceWorkerState {
+    child: Mutex<Option<Child>>,
+    stdin: Mutex<Option<ChildStdin>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceWorkerStatus {
+    running: bool,
+    detail: String,
+}
+
+fn write_command(stdin: &mut ChildStdin, value: serde_json::Value) -> Result<(), String> {
+    serde_json::to_writer(&mut *stdin, &value).map_err(|e| format!("编码语音指令失败：{e}"))?;
+    stdin.write_all(b"\n").map_err(|e| format!("发送语音指令失败：{e}"))?;
+    stdin.flush().map_err(|e| format!("刷新语音指令失败：{e}"))
+}
+
+#[tauri::command]
+pub fn start_voice_worker(
+    app: AppHandle,
+    state: State<'_, VoiceWorkerState>,
+    stt: Option<String>,
+    language: Option<String>,
+) -> Result<VoiceWorkerStatus, String> {
+    let mut child_slot = state.child.lock().map_err(|_| "语音进程锁异常".to_string())?;
+    let mut stdin_slot = state.stdin.lock().map_err(|_| "语音输入锁异常".to_string())?;
+    if child_slot.is_some() {
+        return Ok(VoiceWorkerStatus { running: true, detail: "语音工作进程已运行".into() });
+    }
+
+    let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
+    let mut command = Command::new(python);
+    command.args(["-u", "-m", "freefall.audio.voice_worker"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+
+    let mut child = command.spawn().map_err(|e| format!("启动 Freefall 语音进程失败：{e}"))?;
+    let stdin = child.stdin.take().ok_or_else(|| "无法建立语音进程输入管道".to_string())?;
+    let stdout = child.stdout.take().ok_or_else(|| "无法建立语音进程输出管道".to_string())?;
+    let event_app = app.clone();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if line.len() > 64 * 1024 { continue; }
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
+                let _ = event_app.emit("xiaoshen://voice-worker", value);
+            }
+        }
+        let _ = event_app.emit("xiaoshen://voice-worker-exit", ());
+    });
+    *stdin_slot = Some(stdin);
+    *child_slot = Some(child);
+
+    let stt = stt.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+        std::env::var("FREEFALL_STT").unwrap_or_else(|_| "openai:gpt-4o-mini-transcribe".into())
+    });
+    if stt.len() > 256 || stt.contains('\n') || stt.contains('\r') {
+        let _ = stop_locked(&mut child_slot, &mut stdin_slot);
+        return Err("语音模型配置无效".into());
+    }
+    let language = language.unwrap_or_else(|| "zh".into());
+    let command = serde_json::json!({
+        "version": 1, "request_id": "companion-start", "command": "start",
+        "stt": stt, "language": language
+    });
+    if let Some(stdin) = stdin_slot.as_mut() {
+        if let Err(error) = write_command(stdin, command) {
+            let _ = stop_locked(&mut child_slot, &mut stdin_slot);
+            return Err(error);
+        }
+    }
+    Ok(VoiceWorkerStatus { running: true, detail: "语音工作进程已启动，正在初始化语音服务".into() })
+}
+
+fn stop_locked(child: &mut Option<Child>, stdin: &mut Option<ChildStdin>) -> Result<(), String> {
+    if let Some(input) = stdin.as_mut() {
+        let _ = write_command(input, serde_json::json!({
+            "version": 1, "request_id": "companion-stop", "command": "shutdown"
+        }));
+    }
+    stdin.take();
+    if let Some(mut process) = child.take() {
+        let _ = process.kill();
+        let _ = process.wait();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stop_voice_worker(state: State<'_, VoiceWorkerState>) -> Result<VoiceWorkerStatus, String> {
+    let mut child = state.child.lock().map_err(|_| "语音进程锁异常".to_string())?;
+    let mut stdin = state.stdin.lock().map_err(|_| "语音输入锁异常".to_string())?;
+    stop_locked(&mut child, &mut stdin)?;
+    Ok(VoiceWorkerStatus { running: false, detail: "语音工作进程已停止".into() })
+}
+
+#[tauri::command]
+pub fn get_voice_worker_status(state: State<'_, VoiceWorkerState>) -> VoiceWorkerStatus {
+    let running = state.child.lock().map(|slot| slot.is_some()).unwrap_or(false);
+    VoiceWorkerStatus {
+        running,
+        detail: if running { "语音工作进程已启动".into() } else { "语音工作进程未启动".into() },
+    }
+}
