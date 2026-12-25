@@ -1,5 +1,5 @@
 from freefall.clock import SessionClock
-from freefall.runtime.host import HostPrinter, RuntimeEventBus
+from freefall.runtime.host import HostPrinter, RuntimeEventBus, build_host_runtime
 
 
 def test_event_bus_sequences_events_and_unsubscribe():
