@@ -111,8 +111,17 @@ async def run_worker(
             async def listen() -> None:
                 try:
                     source = source_factory()
+
+                    async def observed_source():
+                        opened = False
+                        async for chunk in source:
+                            if not opened:
+                                opened = True
+                                event("state", state="listening")
+                            yield chunk
+
                     async with aclosing(source):
-                        await pipeline.run(source)
+                        await pipeline.run(observed_source())
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -129,7 +138,6 @@ async def run_worker(
                     event("state", state="unavailable")
 
             voice_task = asyncio.create_task(listen(), name="xiaoshen-voice-worker")
-            event("state", state="listening")
         except Exception as exc:
             event(
                 "error",
