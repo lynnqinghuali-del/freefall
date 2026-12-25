@@ -18,8 +18,8 @@
 
 ```powershell
 cd companion
-npm install
-npm run tauri -- dev
+npm.cmd install
+npm.cmd run tauri -- dev
 ```
 
 验证点：
@@ -32,7 +32,7 @@ npm run tauri -- dev
 当前三个 Rust 命令只返回明确的未接入状态；Runtime 和历史存储尚未连接，不会伪造在线状态或历史记录。\n\n前端构建检查：
 
 ```powershell
-npm run build
+npm.cmd run build
 ```
 
 Rust/Tauri 编译检查：
@@ -53,3 +53,29 @@ cargo check
 ## 下一步
 
 先在 Windows 机器验证窗口、IPC、中文输入显示、DPI 和关闭行为，再比较原生 Windows UI 的实现成本，决定是否将 Tauri 作为正式 Companion 技术。
+
+
+## Windows 原型故障修复记录
+
+针对 Windows 本机首轮启动反馈，本分支已修复：
+
+- 添加 `src-tauri/icons/icon.ico`，并在 `tauri.conf.json` 的 `bundle.icon` 中登记。
+- Vite watcher 排除 `**/src-tauri/**`，避免 Cargo 编译期间监听 Rust target 目录导致 Windows EBUSY。
+- Vite build target 固定为 `chrome105`，使独立 `npm.cmd run build` 与 Tauri 构建保持一致。
+- `companion/.gitignore` 忽略 `node_modules/`、`dist/`、`src-tauri/target/`、`src-tauri/gen/`；保留 npm 与 Cargo lockfile 以便复现依赖。
+
+重新验证时先执行：
+
+```powershell
+git fetch origin
+git checkout xiaoshen/companion-spike-p0.3.2
+git pull origin xiaoshen/companion-spike-p0.3.2
+cd companion
+npm.cmd run build
+cd src-tauri
+cargo check
+cd ..
+npm.cmd run tauri -- dev
+```
+
+若 PowerShell 的执行策略拦截 `npm`，使用 `npm.cmd`。本轮修复尚未在用户 Windows 机器上复测。
