@@ -41,7 +41,7 @@ pub struct PermissionSetting {
 
 #[derive(Default)]
 pub struct PermissionState {
-    mode: Mutex<PermissionMode>,
+    pub(crate) mode: Mutex<PermissionMode>,
 }
 
 impl Default for PermissionMode {
@@ -55,7 +55,7 @@ pub fn get_permission_mode(state: State<'_, PermissionState>) -> Result<Permissi
         mode: mode.as_str(),
         scope: "session",
         runtime_connected: false,
-        message: "权限偏好已保存；Freefall Runtime 尚未连接，当前不会执行桌面操作。",
+        message: "权限模式仅在当前会话有效；桌面执行能力以 Runtime 实际连接状态为准。",
     })
 }
 
