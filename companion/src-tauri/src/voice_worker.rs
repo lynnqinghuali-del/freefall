@@ -95,8 +95,10 @@ fn stop_locked(child: &mut Option<Child>, stdin: &mut Option<ChildStdin>) -> Res
     }
     stdin.take();
     if let Some(mut process) = child.take() {
-        let _ = process.kill();
-        let _ = process.wait();
+        if process.wait().is_err() {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
     }
     Ok(())
 }
@@ -111,10 +113,22 @@ pub fn stop_voice_worker(state: State<'_, VoiceWorkerState>) -> Result<VoiceWork
 
 #[tauri::command]
 pub fn get_voice_worker_status(state: State<'_, VoiceWorkerState>) -> VoiceWorkerStatus {
-    let running = state.child.lock().map(|slot| slot.is_some()).unwrap_or(false);
+    let mut child = match state.child.lock() {
+        Ok(slot) => slot,
+        Err(_) => return VoiceWorkerStatus { running: false, detail: "语音进程状态锁异常".into() },
+    };
+    let exited = match child.as_mut() {
+        Some(process) => process.try_wait().ok().flatten().is_some(),
+        None => false,
+    };
+    if exited {
+        child.take();
+        if let Ok(mut stdin) = state.stdin.lock() { stdin.take(); }
+    }
+    let running = child.is_some();
     VoiceWorkerStatus {
         running,
-        detail: if running { "语音工作进程已启动".into() } else { "语音工作进程未启动".into() },
+        detail: if running { "语音工作进程已启动".into() } else { "语音工作进程未运行".into() },
     }
 }
 
