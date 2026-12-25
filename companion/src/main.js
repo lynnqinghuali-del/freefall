@@ -159,7 +159,7 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     taskState.textContent = data.task?.title || "Runtime Worker 已连接";
     taskDetail.textContent = data.detail || "当前仅提供权限与任务会话管理，桌面操作尚未启用。";
     historyCard.querySelector("small").textContent =
-      data.recentTasks?.length ? "当前会话 " + data.recentTasks.length + " 条记录" : "暂无任务记录";
+      data.recent_tasks?.length ? "当前会话 " + data.recent_tasks.length + " 条记录" : "暂无任务记录";
     if (data.permission) {
       renderPermissionSetting({
         mode: data.permission.mode,
