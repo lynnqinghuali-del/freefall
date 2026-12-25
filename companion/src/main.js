@@ -68,11 +68,11 @@ const voiceEngineStatus = document.querySelector("#voice-engine-status");
 
 function renderVoiceSetting(setting) {
   voiceToggle.checked = setting.enabled;
-  voiceLabel.textContent = setting.enabled ? "已开启" : "关闭";
+  voiceLabel.textContent = setting.enabled ? (setting.engineAvailable ? "已开启" : "待接入") : "关闭";
   voiceDescription.textContent = setting.message;
   voiceEngineStatus.textContent = setting.engineAvailable
     ? "语音服务：已连接"
-    : "语音服务：尚未接入（麦克风未启用）";
+    : (setting.enabled ? "语音服务：尚未接入（仅保存偏好，麦克风未启用）" : "语音服务：已关闭");
 }
 
 voiceToggle.addEventListener("change", async () => {
