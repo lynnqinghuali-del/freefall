@@ -99,3 +99,17 @@ def test_worker_routes_explicit_approval_response_to_session_broker():
 
         asyncio.run(run())
         worker.close()
+
+
+def test_active_task_permission_metadata_tracks_session_mode_changes():
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = CompanionRuntimeWorker()
+        worker.handle(command("task_start", task_id="task-1", title="分析"))
+        assert worker.snapshot()["data"]["task"]["execution_enabled"] is False
+        worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
+        task = worker.snapshot()["data"]["task"]
+        assert task["permission_mode"] == "continuous"
+        assert task["execution_enabled"] is True
+        assert task["permission_generation"] == worker.permissions.snapshot().generation
+        worker.close()
