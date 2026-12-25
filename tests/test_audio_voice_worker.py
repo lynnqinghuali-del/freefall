@@ -176,7 +176,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         # the previous failed voice task while keeping the stdio process alive.
         commands.put(json.dumps({
             "version": 1, "request_id": "retry-stop", "command": "stop",
-        }) + "\\n")
+        }) + "\n")
         commands.put(start("second"))
         await asyncio.wait_for(opened.wait(), timeout=2)
         for _ in range(100):
