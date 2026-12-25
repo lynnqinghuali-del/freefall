@@ -67,7 +67,7 @@ pub fn start_voice_worker(
     *child_slot = Some(child);
 
     let stt = stt.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        std::env::var("FREEFALL_STT").unwrap_or_else(|_| "openai:gpt-4o-mini-transcribe".into())
+        std::env::var("FREEFALL_STT").unwrap_or_else(|_| "parakeet:v3".into())
     });
     if stt.len() > 256 || stt.contains('\n') || stt.contains('\r') {
         let _ = stop_locked(&mut child_slot, &mut stdin_slot);
