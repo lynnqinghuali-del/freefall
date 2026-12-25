@@ -73,7 +73,7 @@ pub fn start_voice_worker(
             let mut bytes = Vec::with_capacity(1024);
             loop {
                 bytes.clear();
-                match reader.read_until(b'\\n', &mut bytes) {
+                match reader.read_until(b'\n', &mut bytes) {
                     Ok(0) => break,
                     Ok(n) if n > 64 * 1024 => continue,
                     Ok(_) => {
