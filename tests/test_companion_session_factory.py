@@ -64,3 +64,118 @@ def test_provider_initialization_error_is_not_hidden():
             decider_factory=lambda *_: object(),
             has_decider_key=lambda _: True,
         )
+
+
+def test_brain_factory_reuses_session_resources_but_creates_fresh_gate_per_task():
+    from freefall.companion.session_factory import build_brain_factory
+
+    gates = []
+    front_apps = []
+    created = []
+
+    class FakeBrain:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+            self.kwargs = kwargs
+
+    class FakeBrainConfig:
+        def __init__(self, **kwargs):
+            self.values = kwargs
+
+    cfg = SimpleNamespace(
+        turns_for=lambda mode: 7 if mode == "dry-run" else 3,
+        max_seconds=20,
+        max_tokens=400,
+        frames_per_turn=2,
+        app_response_timeout_s=5,
+        coordinate_space="screen",
+        stt_language="zh",
+    )
+    shared = {name: object() for name in (
+        "provider", "decider", "ring", "executor", "clock", "telemetry",
+        "tasks", "killswitch", "printer", "cursor", "ax_chain",
+    )}
+
+    def gate_factory():
+        gate = object()
+        gates.append(gate)
+        return gate
+
+    def front_app_factory():
+        app = object()
+        front_apps.append(app)
+        return app
+
+    factory = build_brain_factory(
+        brain_type=FakeBrain,
+        brain_config_type=FakeBrainConfig,
+        **shared,
+        gate_factory=gate_factory,
+        front_app_factory=front_app_factory,
+        cfg=cfg,
+        live=False,
+        quiet=False,
+    )
+
+    first = factory()
+    second = factory()
+
+    assert first.kwargs["gate"] is not second.kwargs["gate"]
+    assert first.kwargs["gate"] is gates[0]
+    assert second.kwargs["gate"] is gates[1]
+    for name, value in shared.items():
+        assert first.kwargs[name] is value
+        assert second.kwargs[name] is value
+    assert first.kwargs["config"].values["dry_run"] is True
+    assert first.kwargs["config"].values["max_turns"] == 7
+    assert first.kwargs["config"].values["show_events"] is True
+    assert front_apps == []
+    assert first.kwargs["front_app"] is None
+
+
+def test_live_brain_factory_creates_front_app_and_hides_events_when_quiet():
+    from freefall.companion.session_factory import build_brain_factory
+
+    class FakeBrain:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    class FakeConfig:
+        def __init__(self, **kwargs):
+            self.values = kwargs
+
+    cfg = SimpleNamespace(
+        turns_for=lambda mode: 3,
+        max_seconds=20,
+        max_tokens=400,
+        frames_per_turn=2,
+        app_response_timeout_s=5,
+        coordinate_space="screen",
+        stt_language="zh",
+    )
+    app = object()
+    factory = build_brain_factory(
+        brain_type=FakeBrain,
+        brain_config_type=FakeConfig,
+        provider=object(),
+        decider=object(),
+        ring=object(),
+        executor=object(),
+        gate_factory=object,
+        clock=object(),
+        telemetry=object(),
+        tasks=object(),
+        killswitch=object(),
+        printer=object(),
+        cursor=object(),
+        ax_chain=None,
+        front_app_factory=lambda: app,
+        cfg=cfg,
+        live=True,
+        quiet=True,
+    )
+    brain = factory()
+    assert brain.kwargs["front_app"] is app
+    assert brain.kwargs["config"].values["dry_run"] is False
+    assert brain.kwargs["config"].values["max_turns"] == 3
+    assert brain.kwargs["config"].values["show_events"] is False
