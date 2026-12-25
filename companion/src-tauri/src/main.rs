@@ -3,6 +3,7 @@ pub mod voice_protocol;
 pub mod voice_worker;
 pub mod approval;
 pub mod permissions;
+pub mod runtime_worker;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +117,7 @@ fn main() {
         .manage(voice_worker::VoiceWorkerState::default())
         .manage(approval::ApprovalState::default())
         .manage(permissions::PermissionState::default())
+        .manage(runtime_worker::RuntimeWorkerState::default())
         .invoke_handler(tauri::generate_handler![
             get_companion_status,
             get_runtime_snapshot,
@@ -125,6 +127,11 @@ fn main() {
             approval::resolve_approval,
             permissions::get_permission_mode,
             permissions::set_permission_mode,
+            runtime_worker::start_runtime_worker,
+            runtime_worker::set_runtime_permission_mode,
+            runtime_worker::revoke_runtime_permissions,
+            runtime_worker::set_runtime_task,
+            runtime_worker::stop_runtime_worker,
         ])
         .run(tauri::generate_context!())
         .expect("启动小深 Companion 桌面容器失败");
