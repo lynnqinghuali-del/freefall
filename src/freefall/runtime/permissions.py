@@ -73,19 +73,26 @@ class PermissionManager:
         """Apply permission mode after SafetyGate's deny/force rules are known."""
         with self._lock:
             mode = self._mode
+            generation = self._generation
 
         if verdict.action == "deny":
             return verdict
         if mode == "preview":
             return Verdict("deny", "permission mode is preview-only")
         if verdict.action == "allow":
+            with self._lock:
+                if self._generation != generation or self._mode == "preview":
+                    return Verdict("deny", "permission revoked before execution")
             return verdict
 
         # Continuous mode avoids ordinary repetitive prompts. A forced
         # confirmation is never bypassed, even in continuous mode.
         if mode == "continuous" and not verdict.force:
-            verdict.action = "allow"
-            verdict.reason += " (continuous session permission)"
+            with self._lock:
+                if self._generation != generation or self._mode == "preview":
+                    return Verdict("deny", "permission revoked before execution")
+                verdict.action = "allow"
+                verdict.reason += " (continuous session permission)"
             return verdict
 
         approved = False
@@ -96,6 +103,9 @@ class PermissionManager:
                 raise
             except Exception:
                 approved = False
+        with self._lock:
+            if self._generation != generation or self._mode == "preview":
+                return Verdict("deny", "permission revoked while awaiting confirmation")
         if approved:
             verdict.action = "allow"
             verdict.reason += " (confirmed by user)"
