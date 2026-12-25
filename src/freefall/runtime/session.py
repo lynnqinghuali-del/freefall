@@ -35,6 +35,14 @@ class RuntimeSession:
     def closed(self) -> bool:
         return self._closed
 
+    def track_execution_task(self, task: asyncio.Task) -> None:
+        """Register a live desktop command so revoke/close can cancel it."""
+        if self._closed:
+            task.cancel()
+            return
+        self.execution_tasks.add(task)
+        task.add_done_callback(self.execution_tasks.discard)
+
     async def stop_execution(self) -> list[str]:
         """Cancel in-flight desktop work and release all held OS input."""
         errors: list[str] = []
