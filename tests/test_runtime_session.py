@@ -1,4 +1,5 @@
 import asyncio
+import threading
 
 from freefall.runtime.session import RuntimeSession
 from freefall.runtime.host import RuntimeEventBus
@@ -141,5 +142,44 @@ def test_stop_execution_cancels_registered_commands_and_releases_all_input():
         assert cancelled.is_set()
         assert task.cancelled()
         assert calls == ["release_all"]
+
+    asyncio.run(run())
+
+
+def test_stop_execution_cancels_tasks_owned_by_another_event_loop():
+    async def run():
+        loop = asyncio.new_event_loop()
+        ready = threading.Event()
+        cancelled = threading.Event()
+        tracked = {}
+
+        def run_loop():
+            asyncio.set_event_loop(loop)
+
+            async def command():
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+
+            tracked["task"] = loop.create_task(command())
+            ready.set()
+            loop.run_forever()
+
+        thread = threading.Thread(target=run_loop, daemon=True)
+        thread.start()
+        assert await asyncio.to_thread(ready.wait, 2.0)
+
+        session = RuntimeSession()
+        session.track_execution_task(tracked["task"])
+        errors = await session.stop_execution()
+
+        assert errors == []
+        assert await asyncio.to_thread(cancelled.wait, 1.0)
+
+        loop.call_soon_threadsafe(loop.stop)
+        await asyncio.to_thread(thread.join, 2.0)
+        loop.close()
 
     asyncio.run(run())
