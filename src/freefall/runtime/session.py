@@ -25,6 +25,7 @@ class RuntimeSession:
     voice_task: asyncio.Task | None = None
     close_http: Callable[[], Any] | None = None
     events: Any = None
+    approvals: Any = None
     on_close_error: Callable[[str], None] | None = None
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -77,6 +78,9 @@ class RuntimeSession:
                         pass
             self.voice_task = None
 
+        if self.approvals is not None:
+            await attempt("approval broker", self.approvals.close)
+            self.approvals = None
         await attempt("input monitor", self.monitor.stop if self.monitor is not None else None)
         self.monitor = None
         await attempt("capture", self.capture.close if self.capture is not None else None)
