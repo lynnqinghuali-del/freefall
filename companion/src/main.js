@@ -104,6 +104,8 @@ listen("xiaoshen://voice-worker", (event) => {
     voiceDescription.textContent = message.state === "listening"
       ? "语音识别已启动。识别文本不会自动执行桌面操作。"
       : message.state === "error" ? "语音服务发生错误，请检查模型、依赖和麦克风权限。" : "语音服务已停止。";
+  } else if (message.event === "intent") {
+    voiceDescription.textContent = "小深已理解这是给自己的指令：" + message.text;
   } else if (message.event === "transcript") {
     voiceDescription.textContent = (message.final ? "识别结果：" : "正在识别：") + message.text;
   } else if (message.event === "error") {
