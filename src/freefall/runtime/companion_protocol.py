@@ -10,7 +10,7 @@ from typing import Any
 
 PROTOCOL_VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
-COMMANDS = {"approval_response", "shutdown"}
+COMMANDS = {"approval_response", "set_permission_mode", "shutdown"}
 
 
 class CompanionProtocolError(ValueError):
@@ -22,6 +22,8 @@ class CompanionCommand:
     command: str
     request_id: str | None = None
     approved: bool | None = None
+    mode: str | None = None
+    scope: str | None = None
 
     @classmethod
     def parse(cls, raw: str | bytes) -> "CompanionCommand":
@@ -43,6 +45,15 @@ class CompanionCommand:
             if set(value) != {"version", "command"}:
                 raise CompanionProtocolError("unknown_field")
             return cls(command=command)
+        if command == "set_permission_mode":
+            mode, scope = value.get("mode"), value.get("scope")
+            if mode not in {"preview", "per_action", "continuous"}:
+                raise CompanionProtocolError("invalid_permission_mode")
+            if scope != "session":
+                raise CompanionProtocolError("invalid_permission_scope")
+            if set(value) != {"version", "command", "mode", "scope"}:
+                raise CompanionProtocolError("unknown_field")
+            return cls(command=command, mode=mode, scope=scope)
         request_id, approved = value.get("request_id"), value.get("approved")
         if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
             raise CompanionProtocolError("invalid_request_id")
@@ -54,7 +65,7 @@ class CompanionCommand:
 
 
 def encode_event(event: str, *, sequence: int, data: dict[str, Any]) -> str:
-    if not isinstance(event, str) or event not in {"session.closing", "session.closed", "brain.log", "approval.request", "approval.expired"}:
+    if not isinstance(event, str) or event not in {"session.closing", "session.closed", "brain.log", "approval.request", "approval.expired", "permission.changed"}:
         raise CompanionProtocolError("invalid_event")
     if type(sequence) is not int or sequence < 1:
         raise CompanionProtocolError("invalid_sequence")
