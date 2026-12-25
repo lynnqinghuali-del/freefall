@@ -46,6 +46,11 @@ class RuntimeSession:
     async def stop_execution(self) -> list[str]:
         """Cancel in-flight desktop work and release all held OS input."""
         errors: list[str] = []
+        if self.approvals is not None:
+            try:
+                self.approvals.deny_pending("permission_revoked")
+            except Exception as exc:
+                errors.append(f"deny pending approvals: {exc}")
         tasks = tuple(self.execution_tasks)
         self.execution_tasks.clear()
         for task in tasks:
