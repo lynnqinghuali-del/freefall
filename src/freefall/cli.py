@@ -976,14 +976,19 @@ async def _run_async(args, cfg: Config) -> int:
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"freefall {__version__} | mode={mode} | session {tele.session_id}")
 
-    provider = get_provider(cfg.provider, cfg)
+    from .companion.session_factory import build_model_stack
+
+    model_stack = build_model_stack(
+        cfg,
+        provider_factory=get_provider,
+        decider_factory=get_decider,
+        has_decider_key=lambda spec: _vendor_has_key(cfg, spec),
+    )
+    provider, decider, decider_spec = model_stack.provider, model_stack.decider, model_stack.decider_spec
     for note in cfg.kept_local:
         out(f"note: {note}")
-    decider_spec = cfg.decider
-    if not _vendor_has_key(cfg, decider_spec):
-        out(f"decider {decider_spec}: key missing, using offline 'local' decider")
-        decider_spec = "local"
-    decider = get_decider(decider_spec, cfg)
+    if model_stack.decider_fallback:
+        out(f"decider {cfg.decider}: key missing, using offline 'local' decider")
     out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)}")
     tele.event(
         "session",
