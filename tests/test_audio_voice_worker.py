@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from freefall.audio.voice_worker import _configure_utf8_stdio, run_worker
+from freefall.audio.voice_worker import _configure_utf8_stdio, _startup_error, run_worker
 
 
 class _FakeSTT:
@@ -18,6 +18,24 @@ class _FakeSTT:
 
 
 class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
+
+    def test_startup_errors_have_stable_non_sensitive_categories(self):
+        self.assertEqual(
+            _startup_error(RuntimeError("speech_to_text_key_missing"))[0],
+            "stt_key_missing",
+        )
+        self.assertEqual(
+            _startup_error(ModuleNotFoundError("sounddevice"))[0],
+            "voice_dependency_missing",
+        )
+        self.assertEqual(
+            _startup_error(ValueError("invalid model"))[0],
+            "voice_model_config_invalid",
+        )
+        self.assertEqual(
+            _startup_error(TimeoutError("provider url and token"))[0],
+            "voice_model_timeout",
+        )
 
     def test_stdio_is_configured_for_utf8_ipc(self):
         calls = []
