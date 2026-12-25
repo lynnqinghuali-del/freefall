@@ -29,7 +29,9 @@ npm.cmd run tauri -- dev
 3. 关闭窗口后进程正常退出。
 4. 不应出现 Freefall Brain、屏幕共享提示或任何键鼠动作。
 
-当前三个 Rust 命令只返回明确的未接入状态；Runtime 和历史存储尚未连接，不会伪造在线状态或历史记录。\n\n前端构建检查：
+当前三个 Rust 命令只返回明确的未接入状态；Runtime 和历史存储尚未连接，不会伪造在线状态或历史记录。
+
+前端构建检查：
 
 ```powershell
 npm.cmd run build
