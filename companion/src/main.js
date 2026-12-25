@@ -114,6 +114,13 @@ listen("xiaoshen://voice-worker", (event) => {
   }
 }).catch(() => {});
 
+listen("xiaoshen://voice-worker-exit", () => {
+  voiceToggle.checked = false;
+  voiceLabel.textContent = "已停止";
+  voiceEngineStatus.textContent = "语音服务：进程已退出";
+  voiceDescription.textContent = "语音工作进程已退出。请检查 Python 环境、Freefall 安装和错误日志后重试。";
+}).catch(() => {});
+
 try {
   const [appStatus, runtime, history, voiceSetting] = await Promise.all([
     invoke("get_companion_status"),
