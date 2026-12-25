@@ -15,6 +15,10 @@ from typing import TextIO
 from .worker_protocol import ProtocolError, WorkerCommand, encode_event
 
 
+class MicrophoneSourceError(RuntimeError):
+    """The microphone source failed while opening or streaming audio."""
+
+
 async def _microphone_source() -> AsyncIterator[tuple[bytes, int]]:
     """Default source is imported lazily only after an explicit start command."""
     from .sources import mic_chunks
@@ -106,7 +110,8 @@ async def run_worker(
 
             decider_spec = cfg.decider
             key_vendor = _key_vendor(decider_spec)
-            if key_vendor is not None and cfg.api_key(key_vendor) is None:
+            decider_fallback = key_vendor is not None and cfg.api_key(key_vendor) is None
+            if decider_fallback:
                 decider_spec = "local"
             decider = get_decider(decider_spec, cfg)
 
@@ -121,6 +126,8 @@ async def run_worker(
                 stt={"vendor": stt_vendor, "model": stt_model},
                 decider={"vendor": decider_vendor, "model": decider_model},
                 planner={"vendor": planner_vendor, "model": planner_model},
+                decider_fallback=decider_fallback,
+                decider_fallback_reason="missing_api_key" if decider_fallback else None,
             )
 
             from .voice import VoicePipeline
@@ -142,24 +149,37 @@ async def run_worker(
 
                     async def observed_source():
                         opened = False
-                        async for chunk in source:
-                            if not opened:
-                                opened = True
-                                event("state", state="listening")
-                            yield chunk
+                        try:
+                            async for chunk in source:
+                                if not opened:
+                                    opened = True
+                                    event("state", state="listening")
+                                yield chunk
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            raise MicrophoneSourceError from exc
 
                     async with aclosing(source):
                         await pipeline.run(observed_source())
                 except asyncio.CancelledError:
                     raise
-                except Exception as exc:
-                    # Exception strings can contain provider URLs or request
-                    # details. Only the class is sent over the UI boundary.
+                except MicrophoneSourceError:
                     event(
                         "error",
                         request_id=command.request_id,
-                        code=type(exc).__name__,
-                        message="语音服务启动或运行失败，请检查麦克风和语音模型设置。",
+                        code="microphone_init_failed",
+                        message="麦克风初始化或采集失败，请检查设备连接和系统麦克风权限。",
+                    )
+                    event("state", state="error")
+                except Exception:
+                    # Exception strings can contain provider URLs or request
+                    # details. Only a stable category is sent over the UI boundary.
+                    event(
+                        "error",
+                        request_id=command.request_id,
+                        code="voice_service_failed",
+                        message="语音识别或意图分析服务运行失败，请检查模型配置和依赖。",
                     )
                     event("state", state="error")
                 else:
