@@ -23,10 +23,42 @@ pub struct VoiceWorkerStatus {
     pub detail: String,
 }
 
+const MAX_WORKER_EVENT_BYTES: usize = 64 * 1024;
+
+/// Read one JSONL event without buffering beyond the protocol size limit.
+/// Oversized lines are drained and discarded so the next event can be read.
+fn read_bounded_line<R: std::io::BufRead>(
+    reader: &mut R,
+    bytes: &mut Vec<u8>,
+) -> std::io::Result<Option<bool>> {
+    bytes.clear();
+    let mut oversized = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return if bytes.is_empty() { Ok(None) } else { Ok(Some(!oversized)) };
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let consumed = newline.map_or(available.len(), |index| index + 1);
+        if !oversized {
+            if bytes.len().saturating_add(consumed) <= MAX_WORKER_EVENT_BYTES {
+                bytes.extend_from_slice(&available[..consumed]);
+            } else {
+                oversized = true;
+                bytes.clear();
+            }
+        }
+        reader.consume(consumed);
+        if newline.is_some() {
+            return Ok(Some(!oversized));
+        }
+    }
+}
+
 /// Decode one UTF-8 JSONL event without allowing a malformed line to
 /// terminate the worker reader thread.
 fn decode_worker_event(bytes: &[u8]) -> Option<serde_json::Value> {
-    if bytes.len() > 64 * 1024 { return None; }
+    if bytes.len() > MAX_WORKER_EVENT_BYTES { return None; }
     let line = String::from_utf8_lossy(bytes);
     serde_json::from_str::<serde_json::Value>(line.trim_end()).ok()
 }
@@ -102,11 +134,10 @@ pub fn start_voice_worker(
             let mut reader = BufReader::new(stdout);
             let mut bytes = Vec::with_capacity(1024);
             loop {
-                bytes.clear();
-                match reader.read_until(b'\n', &mut bytes) {
-                    Ok(0) => break,
-                    Ok(n) if n > 64 * 1024 => continue,
-                    Ok(_) => {
+                match read_bounded_line(&mut reader, &mut bytes) {
+                    Ok(None) => break,
+                    Ok(Some(false)) => continue,
+                    Ok(Some(true)) => {
                         // A malformed/legacy-codepage line must not kill the
                         // reader thread and silently disconnect later events.
                         if let Some(value) = decode_worker_event(&bytes) {
