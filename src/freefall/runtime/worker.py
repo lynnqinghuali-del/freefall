@@ -175,12 +175,24 @@ def main() -> int:
         },
     })
     try:
-        for line in sys.stdin:
-            if not line.strip():
-                continue
-            if len(line.encode("utf-8")) > 64 * 1024:
+        stream = sys.stdin.buffer
+        while True:
+            raw = stream.readline(64 * 1024 + 1)
+            if not raw:
+                break
+            if len(raw) > 64 * 1024:
+                while raw and not raw.endswith(b"\n"):
+                    raw = stream.readline(4096)
                 worker._write({"version": PROTOCOL_VERSION, "event": "runtime.error",
                     "data": {"error": "message_too_large"}})
+                continue
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                worker._write({"version": PROTOCOL_VERSION, "event": "runtime.error",
+                    "data": {"error": "invalid_utf8"}})
+                continue
+            if not line.strip():
                 continue
             if not worker.handle(line):
                 break
