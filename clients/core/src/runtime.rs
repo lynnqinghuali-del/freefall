@@ -118,14 +118,20 @@ pub struct EventEnvelope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SequenceExhausted;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct EventSequencer {
     next: u64,
 }
 
+impl Default for EventSequencer {
+    fn default() -> Self {
+        Self { next: 1 }
+    }
+}
+
 impl EventSequencer {
     pub fn new() -> Self {
-        Self { next: 1 }
+        Self::default()
     }
 
     /// Allocate the next sequence number. Exhaustion is reported rather than
@@ -250,6 +256,15 @@ mod tests {
         assert_eq!(first.session_id, "s1");
         assert_eq!(first.sequence, 1);
         assert_eq!(second.sequence, 2);
+    }
+
+    #[test]
+    fn default_sequencer_starts_at_one() {
+        let mut seq = EventSequencer::default();
+        assert_eq!(
+            seq.wrap("s1", RuntimeEvent::Stopped).unwrap().sequence,
+            1
+        );
     }
 
     #[test]
