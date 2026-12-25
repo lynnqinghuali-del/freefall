@@ -29,6 +29,30 @@ pub struct RuntimeWorkerStatus {
     pub detail: String,
 }
 
+
+fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>) -> std::io::Result<Option<bool>> {
+    out.clear();
+    let mut oversized = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return if out.is_empty() { Ok(None) } else { Ok(Some(!oversized)) };
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let consumed = newline.map_or(available.len(), |index| index + 1);
+        if !oversized {
+            if out.len().saturating_add(consumed) <= MAX_LINE {
+                out.extend_from_slice(&available[..consumed]);
+            } else {
+                oversized = true;
+                out.clear();
+            }
+        }
+        reader.consume(consumed);
+        if newline.is_some() { return Ok(Some(!oversized)); }
+    }
+}
+
 fn send(stdin: &mut ChildStdin, value: Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(&value).map_err(|_| "runtime_command_encode_failed")?;
     if bytes.len() > MAX_LINE { return Err("runtime_command_too_large".into()); }
@@ -74,14 +98,22 @@ pub fn start_runtime_worker(
             let mut reader = BufReader::new(output);
             let mut line = Vec::with_capacity(1024);
             loop {
-                line.clear();
-                match reader.read_until(b'\n', &mut line) {
-                    Ok(0) => break,
-                    Ok(n) if n <= MAX_LINE => {
+                match read_bounded_line(&mut reader, &mut line) {
+                    Ok(None) => break,
+                    Ok(Some(false)) => continue,
+                    Ok(Some(true)) => {
                         if let Ok(text) = std::str::from_utf8(&line) {
                             if let Ok(value) = serde_json::from_str::<Value>(text.trim()) {
                                 if value.get("version").and_then(Value::as_u64) == Some(1) {
                                     let _ = event_app.emit("xiaoshen://runtime-worker", value);
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = event_app.emit("xiaoshen://runtime-worker", value);
                                 }
                             }
                         }
