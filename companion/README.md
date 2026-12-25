@@ -1,0 +1,54 @@
+# 小深 Companion — P0.3.2 技术验证原型
+
+这是一个隔离的 Tauri 2 + WebView2 + Rust 桌面窗口技术验证，不属于 Freefall 的正式执行客户端，也没有接入 Brain、Runtime、屏幕采集或键鼠控制。
+
+## 原型范围
+
+- 简体中文桌面界面。
+- Tauri Rust command IPC（`health_check`）往返验证。
+- 无真实任务提交、无屏幕/音频采集、无鼠标键盘注入。
+- 浏览器预览模式可以显示静态界面，但不能证明 Tauri IPC 工作。
+
+## Windows 本地验证
+
+前置条件：Node.js LTS、npm、Rust MSVC 工具链、Visual Studio C++ Build Tools 和 Windows 10/11 WebView2 Runtime。
+
+在仓库根目录执行：
+
+```powershell
+cd companion
+npm install
+npm run tauri -- dev
+```
+
+验证点：
+
+1. 出现“小深 Companion”独立桌面窗口。
+2. 页面底部显示“桌面容器已启动；当前为安全原型，尚未连接执行核心。”
+3. 关闭窗口后进程正常退出。
+4. 不应出现 Freefall Brain、屏幕共享提示或任何键鼠动作。
+
+前端构建检查：
+
+```powershell
+npm run build
+```
+
+Rust/Tauri 编译检查：
+
+```powershell
+cd src-tauri
+cargo check
+```
+
+## 安全边界
+
+- 该原型没有任何 capture/input 权限和命令。
+- 不要在本阶段开放 Drive、Background 或真实任务执行。
+- 不要把 API key 放入前端代码、localStorage 或日志。
+- 后续接入时必须通过 Rust application-service 层和 Freefall Core 的 Consent/Safety 门控。
+- `bundle.active` 暂设为 false，尚未准备发行安装包。
+
+## 下一步
+
+先在 Windows 机器验证窗口、IPC、中文输入显示、DPI 和关闭行为，再比较原生 Windows UI 的实现成本，决定是否将 Tauri 作为正式 Companion 技术。
