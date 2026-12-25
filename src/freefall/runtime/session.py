@@ -88,10 +88,19 @@ class RuntimeSession:
             except RuntimeError as exc:
                 errors.append(f"cancel execution task: {exc}")
 
-        if local_tasks:
-            await asyncio.gather(*local_tasks, return_exceptions=True)
-        if remote_waiters:
-            await asyncio.gather(*remote_waiters, return_exceptions=True)
+        try:
+            if local_tasks:
+                await asyncio.wait_for(
+                    asyncio.gather(*local_tasks, return_exceptions=True),
+                    timeout=2.0,
+                )
+            if remote_waiters:
+                await asyncio.wait_for(
+                    asyncio.gather(*remote_waiters, return_exceptions=True),
+                    timeout=2.0,
+                )
+        except asyncio.TimeoutError:
+            errors.append("execution task cancellation timed out")
         return errors
 
     async def stop_execution(self) -> list[str]:
