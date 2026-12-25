@@ -64,7 +64,14 @@ class RuntimeSession:
                 self.events.publish("session.closing")
             except Exception:
                 pass
-        errors.extend(await self.stop_execution())
+        execution_tasks = tuple(self.execution_tasks)
+        self.execution_tasks.clear()
+        for task in execution_tasks:
+            if not task.done():
+                task.cancel()
+        if execution_tasks:
+            await asyncio.gather(*execution_tasks, return_exceptions=True)
+
 
         async def attempt(label: str, action: Callable[[], Any] | None) -> None:
             if action is None:
@@ -110,6 +117,7 @@ class RuntimeSession:
         self.monitor = None
         await attempt("capture", self.capture.close if self.capture is not None else None)
         self.capture = None
+        await attempt("release input", self.executor.release_all if self.executor is not None else None)
         await attempt("HTTP clients", self.close_http)
         await attempt("task store", self.tasks.close if self.tasks is not None else None)
         self.tasks = None
