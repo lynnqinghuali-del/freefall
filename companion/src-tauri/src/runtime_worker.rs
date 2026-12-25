@@ -104,6 +104,11 @@ pub fn start_runtime_worker(
                         if let Ok(text) = std::str::from_utf8(&line) {
                             if let Ok(value) = serde_json::from_str::<Value>(text.trim()) {
                                 if value.get("version").and_then(Value::as_u64) == Some(1) {
+                                    if value.get("event").and_then(Value::as_str) == Some("approval.request") {
+                                        if let Some(data) = value.get("data") {
+                                            let _ = event_app.emit("xiaoshen://approval-request", data);
+                                        }
+                                    }
                                     let _ = event_app.emit("xiaoshen://runtime-worker", value);
                                 }
                             }
@@ -162,6 +167,24 @@ pub fn revoke_runtime_permissions(
         json!({"version":1,"command":"revoke_permissions"}))?;
     let _ = app.emit("xiaoshen://runtime-permission-revoked", ());
     Ok(())
+}
+
+
+pub fn respond_runtime_approval(
+    state: State<'_, RuntimeWorkerState>,
+    request_id: String,
+    approved: bool,
+) -> Result<bool, String> {
+    if request_id.is_empty() || request_id.len() > 128 {
+        return Err("invalid_approval_request_id".into());
+    }
+    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
+    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
+    reap(&mut child, &mut stdin)?;
+    if child.is_none() { return Ok(false); }
+    send(stdin.as_mut().ok_or("runtime_worker_stdin_unavailable")?,
+        json!({"version":1,"command":"approval_response","request_id":request_id,"approved":approved}))?;
+    Ok(true)
 }
 
 #[tauri::command]
