@@ -4,13 +4,26 @@ use std::{collections::HashMap, sync::{mpsc, Mutex}};
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "snake_case")]
 pub struct ApprovalRequest {
     pub request_id: String,
     pub verb: String,
     pub summary: String,
     pub reason: String,
     pub expires_in_s: u64,
+}
+
+impl ApprovalRequest {
+    fn validate(&self) -> Result<(), String> {
+        if self.request_id.is_empty() || self.request_id.len() > 128
+            || self.verb.is_empty() || self.verb.len() > 32
+            || self.summary.len() > 512 || self.reason.len() > 1024
+            || self.expires_in_s == 0 || self.expires_in_s > 3600
+        {
+            return Err("invalid_approval_request".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -32,12 +45,7 @@ pub fn publish_approval_request(
     state: &State<'_, ApprovalState>,
     request: ApprovalRequest,
 ) -> Result<mpsc::Receiver<bool>, String> {
-    if request.request_id.is_empty() || request.request_id.len() > 128
-        || request.verb.len() > 32 || request.summary.len() > 512
-        || request.reason.len() > 1024 || request.expires_in_s == 0
-    {
-        return Err("invalid_approval_request".into());
-    }
+    request.validate()?;
     let (tx, rx) = mpsc::channel();
     {
         let mut pending = state.pending.lock().map_err(|_| "approval_state_poisoned")?;
@@ -104,6 +112,6 @@ mod tests {
             reason: "reason".into(),
             expires_in_s: 30,
         };
-        assert!(request.summary.len() > 512);
+        assert_eq!(request.validate().unwrap_err(), "invalid_approval_request");
     }
 }
