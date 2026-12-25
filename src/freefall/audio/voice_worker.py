@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from contextlib import aclosing
 from collections.abc import AsyncIterator, Callable
 from typing import TextIO
 
 from .worker_protocol import ProtocolError, WorkerCommand, encode_event
 
 
-async def _silence_source() -> AsyncIterator[tuple[bytes, int]]:
+async def _microphone_source() -> AsyncIterator[tuple[bytes, int]]:
     """Default source is imported lazily only after an explicit start command."""
     from .sources import mic_chunks
 
@@ -37,7 +38,7 @@ async def run_worker(
     """
     input_stream = input_stream or sys.stdin
     output_stream = output_stream or sys.stdout
-    source_factory = source_factory or _silence_source
+    source_factory = source_factory or _microphone_source
 
     def send(line: str) -> None:
         output_stream.write(line)
@@ -50,15 +51,13 @@ async def run_worker(
         return await asyncio.to_thread(input_stream.readline)
 
     voice_task: asyncio.Task | None = None
-    active_request: str | None = None
 
     async def stop_voice(request_id: str | None = None) -> None:
-        nonlocal voice_task, active_request
+        nonlocal voice_task
         task, voice_task = voice_task, None
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        active_request = None
         event("state", state="disabled")
         event("stopped", request_id=request_id)
 
@@ -111,7 +110,9 @@ async def run_worker(
 
             async def listen() -> None:
                 try:
-                    await pipeline.run(source_factory())
+                    source = source_factory()
+                    async with aclosing(source):
+                        await pipeline.run(source)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -127,7 +128,6 @@ async def run_worker(
                 else:
                     event("state", state="unavailable")
 
-            active_request = command.request_id
             voice_task = asyncio.create_task(listen(), name="xiaoshen-voice-worker")
             event("state", state="listening")
         except Exception as exc:
