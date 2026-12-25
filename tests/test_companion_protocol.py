@@ -53,3 +53,25 @@ def test_encode_event_rejects_unknown_event_and_oversize():
         encode_event("desktop.execute", sequence=1, data={})
     with pytest.raises(CompanionProtocolError):
         encode_event("brain.log", sequence=1, data={"message": "x" * 70000})
+
+
+
+def test_parse_session_permission_mode_command():
+    command = CompanionCommand.parse(json.dumps({
+        "version": 1,
+        "command": "set_permission_mode",
+        "mode": "continuous",
+        "scope": "session",
+    }))
+    assert command.mode == "continuous"
+    assert command.scope == "session"
+
+
+@pytest.mark.parametrize("raw", [
+    '{"version":1,"command":"set_permission_mode","mode":"unrestricted","scope":"session"}',
+    '{"version":1,"command":"set_permission_mode","mode":"continuous","scope":"permanent"}',
+    '{"version":1,"command":"set_permission_mode","mode":"continuous","scope":"session","extra":true}',
+])
+def test_rejects_invalid_permission_mode_commands(raw):
+    with pytest.raises(CompanionProtocolError):
+        CompanionCommand.parse(raw)
