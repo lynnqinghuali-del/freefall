@@ -87,7 +87,11 @@ class CompanionRuntimeWorker:
     def handle(self, raw: str) -> bool:
         try:
             value = json.loads(raw)
-            if not isinstance(value, dict) or type(value.get("version")) is not int or value.get("version") != PROTOCOL_VERSION:
+            if (
+                not isinstance(value, dict)
+                or type(value.get("version")) is not int
+                or value.get("version") != PROTOCOL_VERSION
+            ):
                 raise CompanionProtocolError("unsupported_protocol_version")
             command = value.get("command")
             if command == "shutdown":
