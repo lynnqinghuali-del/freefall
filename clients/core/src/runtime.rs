@@ -114,6 +114,10 @@ pub struct EventEnvelope {
     pub event: RuntimeEvent,
 }
 
+/// The per-session event sequence space has been exhausted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SequenceExhausted;
+
 #[derive(Debug, Default)]
 pub struct EventSequencer {
     next: u64,
@@ -124,14 +128,20 @@ impl EventSequencer {
         Self { next: 1 }
     }
 
-    pub fn wrap(&mut self, session_id: impl Into<SessionId>, event: RuntimeEvent) -> EventEnvelope {
-        let envelope = EventEnvelope {
+    /// Allocate the next sequence number. Exhaustion is reported rather than
+    /// reusing u64::MAX, which would violate the strictly increasing contract.
+    pub fn wrap(
+        &mut self,
+        session_id: impl Into<SessionId>,
+        event: RuntimeEvent,
+    ) -> Result<EventEnvelope, SequenceExhausted> {
+        let sequence = self.next;
+        self.next = self.next.checked_add(1).ok_or(SequenceExhausted)?;
+        Ok(EventEnvelope {
             session_id: session_id.into(),
-            sequence: self.next,
+            sequence,
             event,
-        };
-        self.next = self.next.saturating_add(1);
-        envelope
+        })
     }
 }
 
@@ -168,6 +178,16 @@ pub fn try_submit(
     command: RuntimeCommand,
 ) -> Result<(), TrySendError<RuntimeCommand>> {
     tx.try_send(command)
+}
+
+/// Attempt to publish an event without blocking the runtime worker. A full UI
+/// event queue is surfaced to the adapter so it can coalesce progress events
+/// or report a stalled consumer; it must never stall safety polling.
+pub fn try_emit(
+    tx: &SyncSender<EventEnvelope>,
+    event: EventEnvelope,
+) -> Result<(), TrySendError<EventEnvelope>> {
+    tx.try_send(event)
 }
 
 /// Deliver a lifecycle control. The dedicated channel is not bounded by the
@@ -225,11 +245,31 @@ mod tests {
     #[test]
     fn event_sequence_is_monotonic_and_session_scoped() {
         let mut seq = EventSequencer::new();
-        let first = seq.wrap("s1", RuntimeEvent::Stopped);
-        let second = seq.wrap("s1", RuntimeEvent::UserTookOver);
+        let first = seq.wrap("s1", RuntimeEvent::Stopped).unwrap();
+        let second = seq.wrap("s1", RuntimeEvent::UserTookOver).unwrap();
         assert_eq!(first.session_id, "s1");
         assert_eq!(first.sequence, 1);
         assert_eq!(second.sequence, 2);
+    }
+
+    #[test]
+    fn event_sequence_exhaustion_is_reported_without_reuse() {
+        let mut seq = EventSequencer { next: u64::MAX };
+        assert_eq!(seq.wrap("s1", RuntimeEvent::Stopped), Err(SequenceExhausted));
+        assert_eq!(seq.wrap("s1", RuntimeEvent::Stopped), Err(SequenceExhausted));
+    }
+
+    #[test]
+    fn full_event_queue_is_reported_without_blocking() {
+        let channels = RuntimeChannels::new(1, 1);
+        let event = EventSequencer::new()
+            .wrap("s1", RuntimeEvent::Stopped)
+            .unwrap();
+        assert!(try_emit(&channels.events_tx, event.clone()).is_ok());
+        assert!(matches!(
+            try_emit(&channels.events_tx, event),
+            Err(TrySendError::Full(_))
+        ));
     }
 
     #[test]
