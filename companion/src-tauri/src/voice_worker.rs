@@ -143,6 +143,7 @@ pub fn start_voice_worker(
 
     // Reuse a healthy worker after a model/device error; do not mistake a
     // live stdio process for an actively listening microphone.
+    let reused_worker = child_slot.is_some();
     if child_slot.is_none() {
         let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
         let mut command = Command::new(python);
@@ -195,13 +196,22 @@ pub fn start_voice_worker(
     if language.len() > 16 || language.contains('\n') || language.contains('\r') {
         return Err("语音语言配置无效".into());
     }
+    let input = stdin_slot.as_mut().ok_or_else(|| "语音进程输入管道不可用".to_string())?;
+    if reused_worker {
+        // A previous start may have failed while leaving the JSONL worker alive.
+        // Reset its voice task explicitly before asking it to start again.
+        write_command(input, serde_json::json!({
+            "version": 1,
+            "request_id": "companion-restart-stop",
+            "command": "stop"
+        }))?;
+    }
     let request_id = format!("companion-start-{}", std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
     let command = serde_json::json!({
         "version": 1, "request_id": request_id, "command": "start",
         "stt": stt, "language": language
     });
-    let input = stdin_slot.as_mut().ok_or_else(|| "语音进程输入管道不可用".to_string())?;
     write_command(input, command)?;
     Ok(VoiceWorkerStatus { running: true, detail: "语音工作进程已启动，正在初始化语音服务".into() })
 }
