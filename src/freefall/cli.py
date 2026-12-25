@@ -955,6 +955,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .capture.displays import cursor_position
     from .clock import SessionClock
     from .providers._http import aclose_all
+    from .runtime.session import RuntimeSession
     from .safety import KillSwitch, terminal_confirm
     from .safety.acting import held
     from .tasks import Task, TaskStore, queue
