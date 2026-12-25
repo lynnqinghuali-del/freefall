@@ -40,6 +40,7 @@ app.innerHTML = `
       </div>
       <p id="voice-description" class="voice-description">语音引擎尚未接入。当前不会访问麦克风，也不会在后台监听。</p>
       <div class="voice-meta"><span class="voice-dot"></span><span id="voice-engine-status">语音服务：尚未接入</span></div>
+      <p id="voice-models" class="voice-description">模型配置：等待读取 Freefall 配置</p>
     </section>
 
     <section class="panel status-panel">
@@ -104,6 +105,11 @@ listen("xiaoshen://voice-worker", (event) => {
     voiceDescription.textContent = message.state === "listening"
       ? "语音识别已启动。识别文本不会自动执行桌面操作。"
       : message.state === "error" ? "语音服务发生错误，请检查模型、依赖和麦克风权限。" : "语音服务已停止。";
+  } else if (message.event === "models") {
+    const fmt = (m) => [m?.vendor, m?.model].filter(Boolean).join(":") || "默认";
+    document.querySelector("#voice-models").textContent =
+      "ASR：" + fmt(message.stt) + " · 意图模型：" + fmt(message.decider) +
+      " · 主模型：" + fmt(message.planner);
   } else if (message.event === "intent") {
     voiceDescription.textContent = "小深已理解这是给自己的指令：" + message.text;
   } else if (message.event === "transcript") {
