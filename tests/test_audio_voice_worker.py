@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import queue
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -120,6 +121,76 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[1]["event"], "error")
         self.assertEqual(events[1]["code"], "invalid_json")
         self.assertEqual(events[-1]["event"], "stopped")
+
+
+    async def test_start_can_restart_after_microphone_failure_without_restarting_process(self):
+        commands = queue.Queue()
+        output = io.StringIO()
+        opened = asyncio.Event()
+        closed = asyncio.Event()
+        source_calls = 0
+
+        class QueueReader:
+            def readline(self):
+                return commands.get()
+
+        async def source():
+            nonlocal source_calls
+            source_calls += 1
+            if source_calls == 1:
+                raise OSError("microphone unavailable")
+            opened.set()
+            try:
+                yield b"\\x00" * 960, 16000
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        cfg = SimpleNamespace(
+            decider="local",
+            provider="openai:gpt-test",
+            api_key=lambda vendor: None,
+        )
+        task = asyncio.create_task(run_worker(
+            QueueReader(),
+            output,
+            source_factory=source,
+            stt_factory=lambda spec, config: _FakeSTT(),
+            config_loader=lambda spec, language: cfg,
+        ))
+
+        start = lambda request_id: json.dumps({
+            "version": 1, "request_id": request_id, "command": "start",
+            "stt": "fake:test", "language": "zh",
+        }) + "\\n"
+        commands.put(start("first"))
+        for _ in range(100):
+            events = [json.loads(line) for line in output.getvalue().splitlines()]
+            if any(e.get("code") == "microphone_init_failed" for e in events):
+                break
+            await asyncio.sleep(0.01)
+        else:
+            self.fail("first start did not report microphone failure")
+
+        commands.put(start("second"))
+        await asyncio.wait_for(opened.wait(), timeout=2)
+        for _ in range(100):
+            events = [json.loads(line) for line in output.getvalue().splitlines()]
+            if any(e.get("event") == "state" and e.get("state") == "listening" for e in events):
+                break
+            await asyncio.sleep(0.01)
+        else:
+            self.fail("second start did not enter listening state")
+
+        commands.put(json.dumps({
+            "version": 1, "request_id": "shutdown", "command": "shutdown",
+        }) + "\\n")
+        await asyncio.wait_for(task, timeout=2)
+        self.assertTrue(closed.is_set())
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(source_calls, 2)
+        self.assertTrue(any(e.get("event") == "error" and e.get("request_id") == "first" for e in events))
+        self.assertTrue(any(e.get("event") == "state" and e.get("state") == "listening" for e in events))
 
 
 if __name__ == "__main__":
