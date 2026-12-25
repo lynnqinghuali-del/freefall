@@ -154,6 +154,7 @@ mod tests {
         let line = vec![b'a'; 64 * 1024 + 1];
         assert!(decode_worker_event(&line).is_none());
     }
+
     #[test]
     fn bounded_reader_discards_oversized_line_and_recovers_next_event() {
         let oversized = vec![b'x'; 64 * 1024 + 1];
@@ -189,7 +190,6 @@ fn write_start_commands<W: Write>(
     start: serde_json::Value,
 ) -> Result<(), String> {
     if reused_worker {
-        log_voice_worker("sending stop before retry start");
         write_command(
             input,
             serde_json::json!({
@@ -200,7 +200,6 @@ fn write_start_commands<W: Write>(
         )?;
     }
     write_command(input, start)?;
-    log_voice_worker("start command written to worker stdin");
     Ok(())
 }
 
@@ -323,6 +322,9 @@ pub fn start_voice_worker(
     let input = stdin_slot.as_mut().ok_or_else(|| "语音进程输入管道不可用".to_string())?;
     // A previous start may have failed while leaving the JSONL worker alive.
     // Reset its voice task explicitly before asking it to start again.
+    if reused_worker {
+        log_voice_worker("sending stop before retry start");
+    }
     let request_id = format!(
         "companion-start-{}",
         std::time::SystemTime::now()
@@ -335,6 +337,7 @@ pub fn start_voice_worker(
         "stt": stt, "language": language
     });
     write_start_commands(input, reused_worker, command)?;
+    log_voice_worker("start command written to worker stdin");
     Ok(VoiceWorkerStatus {
         running: true,
         detail: "语音工作进程已启动，正在初始化语音服务".into(),
