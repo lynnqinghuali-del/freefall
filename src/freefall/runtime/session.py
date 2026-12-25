@@ -23,6 +23,7 @@ class RuntimeSession:
     tasks: Any = None
     telemetry: Any = None
     voice_task: asyncio.Task | None = None
+    execution_tasks: set[asyncio.Task] = field(default_factory=set)
     close_http: Callable[[], Any] | None = None
     events: Any = None
     approvals: Any = None
@@ -34,6 +35,25 @@ class RuntimeSession:
     def closed(self) -> bool:
         return self._closed
 
+    async def stop_execution(self) -> list[str]:
+        """Cancel in-flight desktop work and release all held OS input."""
+        errors: list[str] = []
+        tasks = tuple(self.execution_tasks)
+        self.execution_tasks.clear()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if self.executor is not None:
+            try:
+                result = self.executor.release_all()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                errors.append(f"release input: {exc}")
+        return errors
+
     async def close(self) -> list[str]:
         if self._closed:
             return []
@@ -44,6 +64,7 @@ class RuntimeSession:
                 self.events.publish("session.closing")
             except Exception:
                 pass
+        errors.extend(await self.stop_execution())
 
         async def attempt(label: str, action: Callable[[], Any] | None) -> None:
             if action is None:
@@ -89,7 +110,6 @@ class RuntimeSession:
         self.monitor = None
         await attempt("capture", self.capture.close if self.capture is not None else None)
         self.capture = None
-        await attempt("release input", self.executor.release_all if self.executor is not None else None)
         await attempt("HTTP clients", self.close_http)
         await attempt("task store", self.tasks.close if self.tasks is not None else None)
         self.tasks = None
