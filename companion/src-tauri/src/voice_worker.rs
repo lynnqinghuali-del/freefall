@@ -36,7 +36,11 @@ fn read_bounded_line<R: std::io::BufRead>(
     loop {
         let available = reader.fill_buf()?;
         if available.is_empty() {
-            return if bytes.is_empty() { Ok(None) } else { Ok(Some(!oversized)) };
+            return if bytes.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(!oversized))
+            };
         }
         let newline = available.iter().position(|byte| *byte == b'\n');
         let consumed = newline.map_or(available.len(), |index| index + 1);
@@ -67,7 +71,10 @@ fn decode_worker_event(bytes: &[u8]) -> Option<serde_json::Value> {
         return None;
     }
     let event = value.get("event").and_then(serde_json::Value::as_str)?;
-    if !matches!(event, "ready" | "state" | "models" | "transcript" | "intent" | "error" | "stopped") {
+    if !matches!(
+        event,
+        "ready" | "state" | "models" | "transcript" | "intent" | "error" | "stopped"
+    ) {
         return None;
     }
     Some(value)
@@ -108,16 +115,25 @@ mod tests {
         input.extend_from_slice(b"\n{\"version\":1,\"event\":\"ready\"}\n");
         let mut reader = std::io::BufReader::new(std::io::Cursor::new(input));
         let mut line = Vec::new();
-        assert_eq!(super::read_bounded_line(&mut reader, &mut line).unwrap(), Some(false));
-        assert_eq!(super::read_bounded_line(&mut reader, &mut line).unwrap(), Some(true));
+        assert_eq!(
+            super::read_bounded_line(&mut reader, &mut line).unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            super::read_bounded_line(&mut reader, &mut line).unwrap(),
+            Some(true)
+        );
         let event = decode_worker_event(&line).expect("following valid event should be read");
         assert_eq!(event["event"], "ready");
     }
 }
 
 fn write_command(stdin: &mut ChildStdin, value: serde_json::Value) -> Result<(), String> {
-    serde_json::to_writer(&mut *stdin, &value).map_err(|e| format!("编码语音指令失败：{e}"))?;
-    stdin.write_all(b"\n").map_err(|e| format!("发送语音指令失败：{e}"))?;
+    serde_json::to_writer(&mut *stdin, &value)
+        .map_err(|e| format!("编码语音指令失败：{e}"))?;
+    stdin
+        .write_all(b"\n")
+        .map_err(|e| format!("发送语音指令失败：{e}"))?;
     stdin.flush().map_err(|e| format!("刷新语音指令失败：{e}"))
 }
 
@@ -128,12 +144,21 @@ pub fn start_voice_worker(
     stt: Option<String>,
     language: Option<String>,
 ) -> Result<VoiceWorkerStatus, String> {
-    let mut child_slot = state.child.lock().map_err(|_| "语音进程锁异常".to_string())?;
-    let mut stdin_slot = state.stdin.lock().map_err(|_| "语音输入锁异常".to_string())?;
+    let mut child_slot = state
+        .child
+        .lock()
+        .map_err(|_| "语音进程锁异常".to_string())?;
+    let mut stdin_slot = state
+        .stdin
+        .lock()
+        .map_err(|_| "语音输入锁异常".to_string())?;
 
     // Reap a worker that exited between UI polls.
     let exited = match child_slot.as_mut() {
-        Some(process) => process.try_wait().map_err(|e| format!("检查语音进程状态失败：{e}"))?.is_some(),
+        Some(process) => process
+            .try_wait()
+            .map_err(|e| format!("检查语音进程状态失败：{e}"))?
+            .is_some(),
         None => false,
     };
     if exited {
@@ -147,7 +172,8 @@ pub fn start_voice_worker(
     if child_slot.is_none() {
         let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
         let mut command = Command::new(python);
-        command.args(["-u", "-m", "freefall.audio.voice_worker"])
+        command
+            .args(["-u", "-m", "freefall.audio.voice_worker"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -157,9 +183,17 @@ pub fn start_voice_worker(
         #[cfg(windows)]
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-        let mut child = command.spawn().map_err(|e| format!("启动 Freefall 语音进程失败：{e}"))?;
-        let stdin = child.stdin.take().ok_or_else(|| "无法建立语音进程输入管道".to_string())?;
-        let stdout = child.stdout.take().ok_or_else(|| "无法建立语音进程输出管道".to_string())?;
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("启动 Freefall 语音进程失败：{e}"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "无法建立语音进程输入管道".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "无法建立语音进程输出管道".to_string())?;
         let event_app = app.clone();
         thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
@@ -206,17 +240,28 @@ pub fn start_voice_worker(
             "command": "stop"
         }))?;
     }
-    let request_id = format!("companion-start-{}", std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
+    let request_id = format!(
+        "companion-start-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+    );
     let command = serde_json::json!({
         "version": 1, "request_id": request_id, "command": "start",
         "stt": stt, "language": language
     });
     write_command(input, command)?;
-    Ok(VoiceWorkerStatus { running: true, detail: "语音工作进程已启动，正在初始化语音服务".into() })
+    Ok(VoiceWorkerStatus {
+        running: true,
+        detail: "语音工作进程已启动，正在初始化语音服务".into(),
+    })
 }
 
-fn stop_locked(child: &mut Option<Child>, stdin: &mut Option<ChildStdin>) -> Result<(), String> {
+fn stop_locked(
+    child: &mut Option<Child>,
+    stdin: &mut Option<ChildStdin>,
+) -> Result<(), String> {
     if let Some(input) = stdin.as_mut() {
         let _ = write_command(input, serde_json::json!({
             "version": 1, "request_id": "companion-stop", "command": "shutdown"
@@ -247,9 +292,17 @@ fn stop_locked(child: &mut Option<Child>, stdin: &mut Option<ChildStdin>) -> Res
 }
 
 #[tauri::command]
-pub fn stop_voice_worker(state: State<'_, VoiceWorkerState>) -> Result<VoiceWorkerStatus, String> {
-    let mut child = state.child.lock().map_err(|_| "语音进程锁异常".to_string())?;
-    let mut stdin = state.stdin.lock().map_err(|_| "语音输入锁异常".to_string())?;
+pub fn stop_voice_worker(
+    state: State<'_, VoiceWorkerState>,
+) -> Result<VoiceWorkerStatus, String> {
+    let mut child = state
+        .child
+        .lock()
+        .map_err(|_| "语音进程锁异常".to_string())?;
+    let mut stdin = state
+        .stdin
+        .lock()
+        .map_err(|_| "语音输入锁异常".to_string())?;
     stop_locked(&mut child, &mut stdin)?;
     Ok(VoiceWorkerStatus { running: false, detail: "语音工作进程已停止".into() })
 }
@@ -258,7 +311,12 @@ pub fn stop_voice_worker(state: State<'_, VoiceWorkerState>) -> Result<VoiceWork
 pub fn get_voice_worker_status(state: State<'_, VoiceWorkerState>) -> VoiceWorkerStatus {
     let mut child = match state.child.lock() {
         Ok(slot) => slot,
-        Err(_) => return VoiceWorkerStatus { running: false, detail: "语音进程状态锁异常".into() },
+        Err(_) => {
+            return VoiceWorkerStatus {
+                running: false,
+                detail: "语音进程状态锁异常".into(),
+            };
+        }
     };
     let exited = match child.as_mut() {
         Some(process) => process.try_wait().ok().flatten().is_some(),
@@ -266,18 +324,26 @@ pub fn get_voice_worker_status(state: State<'_, VoiceWorkerState>) -> VoiceWorke
     };
     if exited {
         child.take();
-        if let Ok(mut stdin) = state.stdin.lock() { stdin.take(); }
+        if let Ok(mut stdin) = state.stdin.lock() {
+            stdin.take();
+        }
     }
     let running = child.is_some();
     VoiceWorkerStatus {
         running,
-        detail: if running { "语音工作进程已启动".into() } else { "语音工作进程未运行".into() },
+        detail: if running {
+            "语音工作进程已启动".into()
+        } else {
+            "语音工作进程未运行".into()
+        },
     }
 }
 
 impl Drop for VoiceWorkerState {
     fn drop(&mut self) {
-        if let Ok(stdin) = self.stdin.get_mut() { stdin.take(); }
+        if let Ok(stdin) = self.stdin.get_mut() {
+            stdin.take();
+        }
         if let Ok(child) = self.child.get_mut() {
             if let Some(mut process) = child.take() {
                 let _ = process.kill();
