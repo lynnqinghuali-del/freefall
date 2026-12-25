@@ -45,3 +45,64 @@ def build_model_stack(
         decider_spec=effective_decider,
         decider_fallback=fallback,
     )
+
+
+
+def build_brain_factory(
+    *,
+    brain_type,
+    brain_config_type,
+    provider,
+    decider,
+    ring,
+    executor,
+    gate_factory,
+    clock,
+    telemetry,
+    tasks,
+    killswitch,
+    printer,
+    cursor,
+    ax_chain,
+    front_app_factory,
+    cfg,
+    live: bool,
+    quiet: bool,
+):
+    """Return the CLI-compatible per-task Brain factory.
+
+    A fresh BrainConfig and SafetyGate are created for every task. Shared
+    session resources (provider, capture ring, executor, stores, clock and
+    kill switch) are deliberately reused, matching Freefall's task-list
+    semantics. This factory does not start or own those resources.
+    """
+
+    def new_brain():
+        return brain_type(
+            provider=provider,
+            decider=decider,
+            ring=ring,
+            executor=executor,
+            gate=gate_factory(),
+            clock=clock,
+            telemetry=telemetry,
+            tasks=tasks,
+            killswitch=killswitch,
+            printer=printer,
+            cursor=cursor,
+            ax_chain=ax_chain,
+            front_app=front_app_factory() if live else None,
+            config=brain_config_type(
+                max_turns=cfg.turns_for("drive" if live else "dry-run"),
+                max_seconds=cfg.max_seconds,
+                max_tokens=cfg.max_tokens,
+                frames_per_turn=cfg.frames_per_turn,
+                app_response_timeout_s=cfg.app_response_timeout_s,
+                coordinate_space=cfg.coordinate_space,
+                language=cfg.stt_language,
+                dry_run=not live,
+                show_events=not quiet,
+            ),
+        )
+
+    return new_brain
