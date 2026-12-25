@@ -2365,7 +2365,6 @@ class SafetyGate:
         mode: str = "mutating",
         levels: int = 5,
         confirm: Callable[[Command, Verdict], Awaitable[bool]] | None = None,
-        permission_manager=None,
         live: bool = False,
         confirmations: bool = True,
         platform: str | None = None,
@@ -2389,7 +2388,6 @@ class SafetyGate:
         self.mode = mode
         self.levels = levels
         self.confirm = confirm
-        self.permission_manager = permission_manager
         self.live = live
         self.confirmations = confirmations
         self.held: set[str] = set()
@@ -2992,9 +2990,7 @@ class SafetyGate:
     async def finalize(self, cmd: Command, v: Verdict) -> Verdict:
         """Ask the user for confirmation in command order."""
         v = self.ordered_verdict(cmd, v)
-        if self.live and self.permission_manager is not None:
-            v = await self.permission_manager.authorize(cmd, v, self.confirm)
-        elif v.action == "confirm" and self.live:
+        if v.action == "confirm" and self.live:
             ok = False
             if self.confirm is not None:
                 try:
