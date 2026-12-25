@@ -5,6 +5,11 @@
 //! The session worker will be added in a later commit and will remain the sole
 //! owner of Client, transports, capture, accessibility and input backends.
 
+use std::time::{Duration, Instant};
+
+use crate::session::Client;
+use crate::transport::Transport;
+
 use std::sync::mpsc::{
     self, Receiver, RecvTimeoutError, SendError, Sender, SyncSender, TryRecvError, TrySendError,
 };
@@ -330,9 +335,73 @@ pub fn send_control(
 pub trait RuntimeHandler: Send + 'static {
     fn initialize(&mut self) -> Result<(), String>;
     fn submit_task(&mut self, task_id: u64, task: &str) -> Result<(), String>;
+    /// Advance the live session without blocking. Called frequently so user
+    /// input and Brain events are observed while the worker remains responsive.
+    fn tick(&mut self) -> Result<(), String> { Ok(()) }
     fn take_over(&mut self) -> Result<(), String>;
     fn stop(&mut self) -> Result<(), String>;
     fn shutdown(&mut self) -> Result<(), String>;
+}
+
+/// Freefall session adapter. It owns the real Client on the Runtime worker
+/// thread; the GUI never receives a Client or direct access to OS backends.
+pub struct FreefallClientHandler<T: Transport> {
+    client: Client<T>,
+    start_timeout: Duration,
+    last_capture: Instant,
+    started: bool,
+}
+
+impl<T: Transport> FreefallClientHandler<T> {
+    pub fn new(client: Client<T>, start_timeout: Duration) -> Self {
+        Self { client, start_timeout, last_capture: Instant::now(), started: false }
+    }
+}
+
+impl<T: Transport + Send + 'static> RuntimeHandler for FreefallClientHandler<T> {
+    fn initialize(&mut self) -> Result<(), String> {
+        self.client.start(self.start_timeout)?;
+        self.client.capture_once()?;
+        self.last_capture = Instant::now();
+        self.started = true;
+        Ok(())
+    }
+
+    fn submit_task(&mut self, _task_id: u64, task: &str) -> Result<(), String> {
+        if !self.started || self.client.stopped() {
+            return Err("session is not active".into());
+        }
+        self.client.send_text(task)
+    }
+
+    fn tick(&mut self) -> Result<(), String> {
+        if !self.started || self.client.stopped() {
+            return Ok(());
+        }
+        self.client.poll_user()?;
+        let _ = self.client.pump(Duration::ZERO)?;
+        if self.last_capture.elapsed() >= Duration::from_secs(1) {
+            self.client.capture_once()?;
+            self.last_capture = Instant::now();
+        }
+        Ok(())
+    }
+
+    fn take_over(&mut self) -> Result<(), String> {
+        let _ = self.client.release_input();
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        let _ = self.client.release_input();
+        Ok(())
+    }
+
+    fn shutdown(&mut self) -> Result<(), String> {
+        let _ = self.client.release_input();
+        self.started = false;
+        Ok(())
+    }
 }
 
 /// Single-threaded coordinator loop. Run this function on a dedicated worker
@@ -390,6 +459,18 @@ pub fn run_worker<H: RuntimeHandler>(
     }
 
     loop {
+        // Advance the Freefall session and safety monitor before accepting
+        // more work. Implementations must keep tick non-blocking.
+        if let Err(message) = handler.tick() {
+            let _ = handler.stop();
+            let _ = handler.shutdown();
+            emit(&mut sequencer, RuntimeEvent::Error {
+                code: RuntimeErrorCode::RuntimeFailure,
+                message,
+            });
+            break;
+        }
+
         // Always drain lifecycle controls before accepting another task.
         match controls_rx.try_recv() {
             Ok(control) => {
