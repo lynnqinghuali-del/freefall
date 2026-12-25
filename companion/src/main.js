@@ -111,7 +111,9 @@ listen("xiaoshen://voice-worker", (event) => {
       "ASR：" + fmt(message.stt) + " · 意图模型：" + fmt(message.decider) +
       " · 主模型：" + fmt(message.planner);
   } else if (message.event === "intent") {
-    voiceDescription.textContent = "小深已理解这是给自己的指令：" + message.text;
+    // VoicePipeline's decider only checks whether speech is addressed to
+    // XiaoShen and complete enough to accept. It is not the task planner.
+    voiceDescription.textContent = "语音意图初筛通过（尚未进入任务规划）：" + message.text;
   } else if (message.event === "transcript") {
     voiceDescription.textContent = (message.final ? "识别结果：" : "正在识别：") + message.text;
   } else if (message.event === "error") {
