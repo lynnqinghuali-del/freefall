@@ -276,6 +276,7 @@ function renderVoiceSetting(setting) {
 
 voiceToggle.addEventListener("change", async () => {
   const requested = voiceToggle.checked;
+  voiceShutdownRequested = !requested;
   voiceToggle.disabled = true;
   try {
     const setting = await invoke("set_voice_setting", { enabled: requested });
@@ -293,12 +294,16 @@ voiceToggle.addEventListener("change", async () => {
 
 // Preserve the detailed error event when the following lifecycle event says only state=error.
 let lastVoiceError = "";
+let voiceShutdownRequested = false;
 // Render actual worker state and transcripts; a saved preference is not proof of listening.
 listen("xiaoshen://voice-worker", (event) => {
   const message = event.payload || {};
   if (message.event === "state") {
     const active = message.state === "listening" || message.state === "starting";
-    if (message.state === "starting") lastVoiceError = "";
+    if (message.state === "starting") {
+      lastVoiceError = "";
+      voiceShutdownRequested = false;
+    }
     voiceToggle.checked = active;
     voiceLabel.textContent = message.state === "listening" ? "正在监听" : active ? "启动中" : "关闭";
     voiceEngineStatus.textContent = "语音服务：" + message.state;
@@ -321,6 +326,12 @@ listen("xiaoshen://voice-worker", (event) => {
     voiceDescription.textContent = "语音意图初筛通过（尚未进入任务规划）：" + message.text;
   } else if (message.event === "transcript") {
     voiceDescription.textContent = (message.final ? "识别结果：" : "正在识别：") + message.text;
+  } else if (message.event === "stopped") {
+    voiceShutdownRequested = true;
+    voiceToggle.checked = false;
+    voiceLabel.textContent = "已停止";
+    voiceEngineStatus.textContent = "语音服务：已正常停止";
+    voiceDescription.textContent = "语音服务已正常停止。";
   } else if (message.event === "error") {
     lastVoiceError = message.message || "语音服务异常";
     voiceToggle.checked = false;
@@ -343,7 +354,9 @@ listen("xiaoshen://voice-worker-output-closed", async () => {
     if (!setting.enabled) {
       voiceLabel.textContent = "已停止";
       voiceEngineStatus.textContent = "语音服务：进程已退出";
-      voiceDescription.textContent = "语音工作进程已退出。重新启用语音即可重新启动。";
+      voiceDescription.textContent = voiceShutdownRequested
+        ? "语音工作进程已正常停止。"
+        : "语音工作进程意外退出。重新启用语音即可重新启动。";
     }
   } catch (_) {
     voiceDescription.textContent = "语音输出通道已关闭，暂时无法确认工作进程状态。";
