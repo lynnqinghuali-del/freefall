@@ -1,5 +1,6 @@
 from freefall.clock import SessionClock
 from freefall.runtime.host import HostPrinter, RuntimeEventBus, build_host_runtime
+from freefall.runtime.session import RuntimeSession
 
 
 def test_event_bus_sequences_events_and_unsubscribe():
@@ -62,3 +63,19 @@ def test_host_build_brain_factory_always_injects_owned_permission_manager(monkey
     assert result == "factory"
     assert seen["permission_manager"] is host.permissions
     assert seen["confirm"] == host.approvals.confirm
+
+
+def test_host_attaches_session_permission_manager_and_shutdown_revokes_it():
+    import asyncio
+
+    host = build_host_runtime(SessionClock(), permission_mode="continuous")
+    session = RuntimeSession()
+    host.attach(session)
+
+    assert session.permissions is host.permissions
+    assert session.approvals is host.approvals
+    assert host.permissions.snapshot().mode == "continuous"
+
+    asyncio.run(session.close())
+
+    assert host.permissions.snapshot().mode == "preview"
