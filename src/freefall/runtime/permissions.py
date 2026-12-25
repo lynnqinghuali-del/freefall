@@ -9,10 +9,9 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Literal
+from typing import Any, Awaitable, Callable, Literal
 
-from ..protocol import Command
-from ..safety.verdict import Verdict
+from ..commands import Command
 
 PermissionMode = Literal["preview", "per_action", "continuous"]
 
@@ -67,9 +66,10 @@ class PermissionManager:
     async def authorize(
         self,
         command: Command,
-        verdict: Verdict,
-        confirm: Callable[[Command, Verdict], Awaitable[bool]] | None,
-    ) -> Verdict:
+        verdict: Any,
+        confirm: Callable[[Command, Any], Awaitable[bool]] | None,
+    ) -> Any:
+        from ..safety.gate import Verdict
         """Apply permission mode after SafetyGate's deny/force rules are known."""
         with self._lock:
             mode = self._mode
