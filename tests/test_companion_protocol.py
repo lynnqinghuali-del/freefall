@@ -75,3 +75,24 @@ def test_parse_session_permission_mode_command():
 def test_rejects_invalid_permission_mode_commands(raw):
     with pytest.raises(CompanionProtocolError):
         CompanionCommand.parse(raw)
+
+
+def test_parse_revoke_and_task_lifecycle_commands():
+    revoke = CompanionCommand.parse('{"version":1,"command":"revoke_permissions"}')
+    start = CompanionCommand.parse(json.dumps({
+        "version": 1, "command": "task_start", "task_id": "t-1", "title": "task",
+    }))
+    complete = CompanionCommand.parse('{"version":1,"command":"task_complete","task_id":"t-1"}')
+    assert revoke.command == "revoke_permissions"
+    assert (start.task_id, start.title) == ("t-1", "task")
+    assert complete.task_id == "t-1"
+
+
+@pytest.mark.parametrize("raw", [
+    '{"version":1,"command":"task_start","task_id":"","title":"task"}',
+    '{"version":1,"command":"task_start","task_id":"t-1","title":""}',
+    '{"version":1,"command":"task_complete","task_id":"t-1","title":"unexpected"}',
+])
+def test_rejects_invalid_task_lifecycle_commands(raw):
+    with pytest.raises(CompanionProtocolError):
+        CompanionCommand.parse(raw)
