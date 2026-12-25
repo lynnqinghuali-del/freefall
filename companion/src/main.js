@@ -291,21 +291,29 @@ voiceToggle.addEventListener("change", async () => {
   }
 });
 
+// Preserve the detailed error event when the following lifecycle event says only state=error.
+let lastVoiceError = "";
 // Render actual worker state and transcripts; a saved preference is not proof of listening.
 listen("xiaoshen://voice-worker", (event) => {
   const message = event.payload || {};
   if (message.event === "state") {
     const active = message.state === "listening" || message.state === "starting";
+    if (message.state === "starting") lastVoiceError = "";
     voiceToggle.checked = active;
     voiceLabel.textContent = message.state === "listening" ? "正在监听" : active ? "启动中" : "关闭";
     voiceEngineStatus.textContent = "语音服务：" + message.state;
     voiceDescription.textContent = message.state === "listening"
       ? "语音识别已启动。识别文本不会自动执行桌面操作。"
-      : message.state === "error" ? "语音服务发生错误，请检查模型、依赖和麦克风权限。" : "语音服务已停止。";
+      : message.state === "error"
+        ? (lastVoiceError || "语音服务发生错误，请检查模型、依赖和麦克风权限。")
+        : "语音服务已停止。";
   } else if (message.event === "models") {
     const fmt = (m) => [m?.vendor, m?.model].filter(Boolean).join(":") || "默认";
+    const fallback = message.decider_fallback
+      ? "（缺少 API Key，已回退本地模型）"
+      : "";
     document.querySelector("#voice-models").textContent =
-      "ASR：" + fmt(message.stt) + " · 意图模型：" + fmt(message.decider) +
+      "ASR：" + fmt(message.stt) + " · 意图模型：" + fmt(message.decider) + fallback +
       " · 主模型：" + fmt(message.planner);
   } else if (message.event === "intent") {
     // VoicePipeline's decider only checks whether speech is addressed to
@@ -314,10 +322,15 @@ listen("xiaoshen://voice-worker", (event) => {
   } else if (message.event === "transcript") {
     voiceDescription.textContent = (message.final ? "识别结果：" : "正在识别：") + message.text;
   } else if (message.event === "error") {
+    lastVoiceError = message.message || "语音服务异常";
     voiceToggle.checked = false;
     voiceLabel.textContent = "启动失败";
-    voiceEngineStatus.textContent = "语音服务：异常";
-    voiceDescription.textContent = message.message || "语音服务异常";
+    voiceEngineStatus.textContent = message.code === "microphone_init_failed"
+      ? "语音服务：麦克风初始化失败"
+      : message.code === "stt_key_missing"
+        ? "语音服务：缺少识别密钥"
+        : "语音服务：异常";
+    voiceDescription.textContent = lastVoiceError;
   }
 }).catch(() => {});
 
@@ -330,7 +343,7 @@ listen("xiaoshen://voice-worker-output-closed", async () => {
     if (!setting.enabled) {
       voiceLabel.textContent = "已停止";
       voiceEngineStatus.textContent = "语音服务：进程已退出";
-      voiceDescription.textContent = "语音工作进程已退出。请检查 Python 环境、Freefall 安装和错误日志后重试。";
+      voiceDescription.textContent = "语音工作进程已退出。重新启用语音即可重新启动。";
     }
   } catch (_) {
     voiceDescription.textContent = "语音输出通道已关闭，暂时无法确认工作进程状态。";
