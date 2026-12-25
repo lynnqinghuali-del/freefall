@@ -148,6 +148,19 @@ class ApprovalBroker:
         except RuntimeError:
             return False
 
+    def deny_pending(self, reason: str = "permission_revoked") -> int:
+        """Deny pending prompts without closing the broker for future tasks."""
+        with self._lock:
+            pending = tuple(self._pending.items())
+            self._pending.clear()
+        for request_id, (loop, future) in pending:
+            try:
+                loop.call_soon_threadsafe(lambda f=future: None if f.done() else f.set_result(False))
+            except RuntimeError:
+                pass
+            self.events.publish("approval.expired", request_id=request_id, reason=reason)
+        return len(pending)
+
     def close(self) -> None:
         """Deny every pending approval and reject future requests."""
         with self._lock:
