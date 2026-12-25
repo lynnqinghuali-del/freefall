@@ -180,8 +180,10 @@ class HostRuntime:
         """Build per-task Brains with this host's session permission manager."""
         from .brain import build_brain_factory
 
-        dependencies.setdefault("permission_manager", self.permissions)
-        dependencies.setdefault("confirm", self.approvals.confirm)
+        if dependencies.get("permission_manager") is None:
+            dependencies["permission_manager"] = self.permissions
+        if dependencies.get("confirm") is None:
+            dependencies["confirm"] = self.approvals.confirm
         return build_brain_factory(**dependencies)
 
 
