@@ -97,13 +97,11 @@ class CompanionRuntimeWorker:
                 if set(value) != {"version", "command"}:
                     raise CompanionProtocolError("unknown_field")
                 snapshot = self.permissions.revoke()
+                cleanup_errors = asyncio.run(self.session.stop_execution())
                 self.events.publish("permission.changed", mode=snapshot.mode,
                     scope=snapshot.scope, granted=False, generation=snapshot.generation)
-                # No desktop executor is attached in this worker phase. This
-                # event is the mandatory cancellation/release signal for the
-                # platform execution adapter when it is connected.
                 self.events.publish("runtime.stop_requested", reason="permission_revoked",
-                    release_all_inputs=True)
+                    release_all_inputs=True, cleanup_errors=cleanup_errors)
             elif command == "task_start":
                 task_id, title = value.get("task_id"), value.get("title")
                 if set(value) != {"version", "command", "task_id", "title"}:
