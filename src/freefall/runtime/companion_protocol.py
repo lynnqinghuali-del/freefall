@@ -65,7 +65,11 @@ class CompanionCommand:
             return cls(command=command)
         if command in {"task_start", "task_complete", "task_interrupt"}:
             task_id = value.get("task_id")
-            expected = {"version", "command", "task_id", "title"} if command == "task_start" else {"version", "command", "task_id"}
+            expected = (
+                {"version", "command", "task_id", "title"}
+                if command == "task_start"
+                else {"version", "command", "task_id"}
+            )
             if set(value) != expected:
                 raise CompanionProtocolError("unknown_field")
             if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
