@@ -37,7 +37,7 @@ mod tests {
 
     #[test]
     fn malformed_utf8_or_json_line_does_not_prevent_next_event() {
-        let malformed = [b'{', 0xff, b'}', b'\\n'];
+        let malformed = [b'{', 0xff, b'}', b'\n'];
         assert!(decode_worker_event(&malformed).is_none());
 
         let valid = br#"{"version":1,"event":"state","state":"error"}"#;
