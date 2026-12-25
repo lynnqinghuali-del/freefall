@@ -47,6 +47,7 @@ pub enum ProtocolError {
     UnsupportedVersion,
     InvalidRequestId,
     InvalidSttSpec,
+    InvalidLanguage,
 }
 
 impl WorkerRequest {
@@ -57,7 +58,7 @@ impl WorkerRequest {
         if self.request_id.is_empty() || self.request_id.len() > 128 {
             return Err(ProtocolError::InvalidRequestId);
         }
-        if let WorkerCommand::Start { stt, language: _ } = &self.command {
+        if let WorkerCommand::Start { stt, language } = &self.command {
             if stt.is_empty() || stt.len() > 256 {
                 return Err(ProtocolError::InvalidSttSpec);
             }
