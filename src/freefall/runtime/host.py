@@ -158,3 +158,32 @@ class ApprovalBroker:
                 loop.call_soon_threadsafe(lambda f=future: None if f.done() else f.set_result(False))
             except RuntimeError:
                 continue
+
+
+
+@dataclass
+class HostRuntime:
+    """Bundle the host-facing event, log and approval adapters."""
+
+    events: RuntimeEventBus
+    printer: HostPrinter
+    approvals: ApprovalBroker
+
+    def attach(self, session) -> None:
+        """Transfer lifecycle ownership to a RuntimeSession."""
+        session.events = self.events
+        session.approvals = self.approvals
+
+
+def build_host_runtime(
+    clock: SessionClock,
+    *,
+    fallback: Callable[[str], None] | None = None,
+    approval_timeout_s: float = 90.0,
+) -> HostRuntime:
+    events = RuntimeEventBus(clock)
+    return HostRuntime(
+        events=events,
+        printer=HostPrinter(events, fallback),
+        approvals=ApprovalBroker(events, approval_timeout_s),
+    )
