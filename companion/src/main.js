@@ -1,5 +1,6 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 const app = document.querySelector("#app");
 
@@ -76,17 +77,42 @@ function renderVoiceSetting(setting) {
 }
 
 voiceToggle.addEventListener("change", async () => {
+  const requested = voiceToggle.checked;
   voiceToggle.disabled = true;
   try {
-    const setting = await invoke("set_voice_setting", { enabled: voiceToggle.checked });
+    const setting = await invoke("set_voice_setting", { enabled: requested });
     renderVoiceSetting(setting);
-  } catch {
-    voiceToggle.checked = false;
-    voiceDescription.textContent = "保存语音设置失败，请重启应用后重试。";
+    if (requested) voiceDescription.textContent = "语音进程已启动，正在初始化。";
+  } catch (error) {
+    voiceToggle.checked = !requested;
+    voiceLabel.textContent = voiceToggle.checked ? "待接入" : "关闭";
+    voiceDescription.textContent = String(error || "语音服务启动失败");
+    voiceEngineStatus.textContent = "语音服务：启动失败";
   } finally {
     voiceToggle.disabled = false;
   }
 });
+
+// Render actual worker state and transcripts; a saved preference is not proof of listening.
+listen("xiaoshen://voice-worker", (event) => {
+  const message = event.payload || {};
+  if (message.event === "state") {
+    const active = message.state === "listening" || message.state === "starting";
+    voiceToggle.checked = active;
+    voiceLabel.textContent = message.state === "listening" ? "正在监听" : active ? "启动中" : "关闭";
+    voiceEngineStatus.textContent = "语音服务：" + message.state;
+    voiceDescription.textContent = message.state === "listening"
+      ? "语音识别已启动。识别文本不会自动执行桌面操作。"
+      : message.state === "error" ? "语音服务发生错误，请检查模型、依赖和麦克风权限。" : "语音服务已停止。";
+  } else if (message.event === "transcript") {
+    voiceDescription.textContent = (message.final ? "识别结果：" : "正在识别：") + message.text;
+  } else if (message.event === "error") {
+    voiceToggle.checked = false;
+    voiceLabel.textContent = "启动失败";
+    voiceEngineStatus.textContent = "语音服务：异常";
+    voiceDescription.textContent = message.message || "语音服务异常";
+  }
+}).catch(() => {});
 
 try {
   const [appStatus, runtime, history, voiceSetting] = await Promise.all([
