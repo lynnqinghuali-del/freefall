@@ -50,10 +50,14 @@ fn reap(child: &mut Option<Child>, stdin: &mut Option<ChildStdin>) -> Result<(),
 pub fn start_runtime_worker(
     app: AppHandle,
     state: State<'_, RuntimeWorkerState>,
+    permission_mode: String,
 ) -> Result<RuntimeWorkerStatus, String> {
     let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
     let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
     reap(&mut child, &mut stdin)?;
+    if !matches!(permission_mode.as_str(), "preview" | "per_action" | "continuous") {
+        return Err("invalid_permission_mode".into());
+    }
     if child.is_none() {
         let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
         let mut command = Command::new(python);
@@ -92,11 +96,12 @@ pub fn start_runtime_worker(
         *child = Some(process);
     }
     let input = stdin.as_mut().ok_or("runtime_worker_stdin_unavailable")?;
+    send(input, json!({"version":1,"command":"set_permission_mode","mode":permission_mode,"scope":"session"}))?;
     send(input, json!({"version":1,"command":"snapshot"}))?;
     Ok(RuntimeWorkerStatus {
         connected: true,
         desktop_control_enabled: false,
-        permission_mode: "preview".into(),
+        permission_mode,
         detail: "Runtime Worker 已启动；桌面执行仍保持关闭，等待运行状态事件。".into(),
     })
 }
