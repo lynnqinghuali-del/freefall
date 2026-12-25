@@ -50,8 +50,8 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         async def source():
             opened.set()
             try:
+                yield b"\\x00" * 960, 16000
                 await asyncio.Event().wait()
-                yield b"", 16000
             finally:
                 closed.set()
 
