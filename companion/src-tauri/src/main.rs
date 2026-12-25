@@ -1,3 +1,5 @@
+use tauri::Manager;
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CompanionStatus {
