@@ -110,6 +110,8 @@ class ApprovalBroker:
         self.events.publish(
             "approval.request",
             request_id=request_id,
+            verb=getattr(command, "verb", "unknown"),
+            summary="Desktop action requires confirmation",
             command={
                 "verb": getattr(command, "verb", "unknown"),
                 "args": scrub_obj(getattr(command, "args", {})),
