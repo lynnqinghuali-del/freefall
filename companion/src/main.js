@@ -44,8 +44,12 @@ app.innerHTML = `
 
 const status = document.querySelector("#native-status");
 try {
-  const result = await invoke("health_check");
-  status.textContent = result;
+  const result = await invoke("get_companion_status");
+  status.textContent = result.message;
+  document.querySelector("#connection-label").textContent =
+    result.runtimeConnected ? "已连接运行核心" : "尚未连接运行核心";
+  document.querySelector(".state-pill").textContent =
+    result.taskSubmissionEnabled ? "可提交任务" : "安全预览模式";
 } catch {
   status.textContent = "浏览器预览模式（未连接 Tauri）";
 }
