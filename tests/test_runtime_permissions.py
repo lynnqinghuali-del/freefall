@@ -148,3 +148,30 @@ def test_safety_gate_preview_mode_blocks_even_low_risk_allow_verdict():
         assert result.action == "deny"
 
     asyncio.run(run())
+
+
+def test_revoke_while_waiting_for_per_action_confirmation_denies_stale_approval():
+    async def run():
+        manager = PermissionManager(mode="per_action")
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def confirm(command, verdict):
+            entered.set()
+            await release.wait()
+            return True
+
+        pending = asyncio.create_task(manager.authorize(
+            SimpleNamespace(verb="click", args={}),
+            Verdict("confirm", "ordinary risk"),
+            confirm,
+        ))
+        await entered.wait()
+        manager.revoke()
+        release.set()
+        result = await pending
+
+        assert result.action == "deny"
+        assert "revoked" in result.reason
+
+    asyncio.run(run())
