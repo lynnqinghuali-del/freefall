@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 from freefall.config import Config
 from freefall.runtime.models import build_model_runtime
 
