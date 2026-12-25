@@ -332,12 +332,18 @@ pub fn send_control(
 /// Adapter implemented by the session owner. Implementations must keep
 /// each method bounded and must not block waiting for task completion; the
 /// runtime worker needs to keep polling the control channel for Stop/TakeOver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeSignal {
+    UserTakeover,
+    StopRequested,
+}
+
 pub trait RuntimeHandler: Send + 'static {
     fn initialize(&mut self) -> Result<(), String>;
     fn submit_task(&mut self, task_id: u64, task: &str) -> Result<(), String>;
     /// Advance the live session without blocking. Called frequently so user
     /// input and Brain events are observed while the worker remains responsive.
-    fn tick(&mut self) -> Result<(), String> { Ok(()) }
+    fn tick(&mut self) -> Result<Option<RuntimeSignal>, String> { Ok(None) }
     fn take_over(&mut self) -> Result<(), String>;
     fn stop(&mut self) -> Result<(), String>;
     fn shutdown(&mut self) -> Result<(), String>;
@@ -378,13 +384,21 @@ impl<T: Transport + Send + 'static> RuntimeHandler for FreefallClientHandler<T> 
         if !self.started || self.client.stopped() {
             return Ok(());
         }
-        self.client.poll_user()?;
+        let decision = self.client.poll_user()?;
+        match decision {
+            crate::safety::Decision::Interrupt => return Ok(Some(RuntimeSignal::UserTakeover)),
+            crate::safety::Decision::KillAll => return Ok(Some(RuntimeSignal::StopRequested)),
+            crate::safety::Decision::Ignore => {}
+        }
         let _ = self.client.pump(Duration::ZERO)?;
+        if self.client.stopped() {
+            return Ok(Some(RuntimeSignal::StopRequested));
+        }
         if self.last_capture.elapsed() >= Duration::from_secs(1) {
             self.client.capture_once()?;
             self.last_capture = Instant::now();
         }
-        Ok(())
+        Ok(None)
     }
 
     fn take_over(&mut self) -> Result<(), String> {
@@ -461,14 +475,38 @@ pub fn run_worker<H: RuntimeHandler>(
     loop {
         // Advance the Freefall session and safety monitor before accepting
         // more work. Implementations must keep tick non-blocking.
-        if let Err(message) = handler.tick() {
-            let _ = handler.stop();
-            let _ = handler.shutdown();
-            emit(&mut sequencer, RuntimeEvent::Error {
-                code: RuntimeErrorCode::RuntimeFailure,
-                message,
-            });
-            break;
+        match handler.tick() {
+            Err(message) => {
+                let _ = handler.stop();
+                let _ = handler.shutdown();
+                emit(&mut sequencer, RuntimeEvent::Error {
+                    code: RuntimeErrorCode::RuntimeFailure,
+                    message,
+                });
+                break;
+            }
+            Ok(Some(RuntimeSignal::UserTakeover)) => {
+                if let Err(message) = handler.take_over() {
+                    let _ = handler.stop();
+                    emit(&mut sequencer, RuntimeEvent::Error {
+                        code: RuntimeErrorCode::RuntimeFailure,
+                        message,
+                    });
+                    break;
+                }
+                let _ = core.transition(RuntimeState::UserTakeover);
+                emit(&mut sequencer, RuntimeEvent::UserTookOver);
+                emit(&mut sequencer, RuntimeEvent::StateChanged {
+                    state: RuntimeState::UserTakeover,
+                });
+            }
+            Ok(Some(RuntimeSignal::StopRequested)) => {
+                let _ = handler.stop();
+                let _ = core.transition(RuntimeState::Stopped);
+                emit(&mut sequencer, RuntimeEvent::Stopped);
+                break;
+            }
+            Ok(None) => {}
         }
 
         // Always drain lifecycle controls before accepting another task.
