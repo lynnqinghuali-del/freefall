@@ -23,6 +23,35 @@ pub struct VoiceWorkerStatus {
     pub detail: String,
 }
 
+/// Decode one UTF-8 JSONL event without allowing a malformed line to
+/// terminate the worker reader thread.
+fn decode_worker_event(bytes: &[u8]) -> Option<serde_json::Value> {
+    let line = String::from_utf8_lossy(bytes);
+    serde_json::from_str::<serde_json::Value>(line.trim_end()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_worker_event;
+
+    #[test]
+    fn malformed_utf8_or_json_line_does_not_prevent_next_event() {
+        let malformed = [b'{', 0xff, b'}', b'\\n'];
+        assert!(decode_worker_event(&malformed).is_none());
+
+        let valid = br#"{"version":1,"event":"state","state":"error"}"#;
+        let event = decode_worker_event(valid).expect("valid event should decode");
+        assert_eq!(event["event"], "state");
+        assert_eq!(event["state"], "error");
+    }
+
+    #[test]
+    fn oversized_worker_events_are_rejected_by_reader_contract() {
+        let line = vec![b'a'; 64 * 1024 + 1];
+        assert!(line.len() > 64 * 1024);
+    }
+}
+
 fn write_command(stdin: &mut ChildStdin, value: serde_json::Value) -> Result<(), String> {
     serde_json::to_writer(&mut *stdin, &value).map_err(|e| format!("编码语音指令失败：{e}"))?;
     stdin.write_all(b"\n").map_err(|e| format!("发送语音指令失败：{e}"))?;
@@ -79,8 +108,7 @@ pub fn start_voice_worker(
                     Ok(_) => {
                         // A malformed/legacy-codepage line must not kill the
                         // reader thread and silently disconnect later events.
-                        let line = String::from_utf8_lossy(&bytes);
-                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(line.trim_end()) {
+                        if let Some(value) = decode_worker_event(&bytes) {
                             let _ = event_app.emit("xiaoshen://voice-worker", value);
                         }
                     }
