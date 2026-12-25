@@ -61,3 +61,4 @@ def test_host_build_brain_factory_always_injects_owned_permission_manager(monkey
 
     assert result == "factory"
     assert seen["permission_manager"] is host.permissions
+    assert seen["confirm"] == host.approvals.confirm
