@@ -135,6 +135,13 @@ const approvalListenerReady = listen("xiaoshen://approval-request", (event) => {
   }, Math.max(1, request.expires_in_s || 90) * 1000);
 }).catch(() => {});
 
+const approvalExpiredListenerReady = listen("xiaoshen://approval-expired", (event) => {
+  const requestId = event.payload?.request_id;
+  if (activeApproval && activeApproval.request_id === requestId) {
+    answerApproval(false);
+  }
+}).catch(() => {});
+
 const status = document.querySelector("#native-status");
 const connection = document.querySelector("#connection-label");
 const statePill = document.querySelector(".state-pill");
@@ -219,6 +226,7 @@ async function loadPermissionSetting() {
   try {
     await Promise.all([
       approvalListenerReady,
+      approvalExpiredListenerReady,
       runtimeWorkerListenerReady,
       runtimeWorkerClosedListenerReady,
     ]);
