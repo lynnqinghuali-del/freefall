@@ -30,6 +30,7 @@ class CompanionRuntimeWorker:
         self._write_lock = threading.Lock()
         self._sequence = 0
         self._task: dict[str, Any] | None = None
+        self._tasks: list[dict[str, Any]] = []
         self._closed = False
         self.events.subscribe(self._forward_event)
 
@@ -67,6 +68,7 @@ class CompanionRuntimeWorker:
                     "generation": permission.generation,
                 },
                 "task": self._task,
+                "recent_tasks": self._tasks[-20:],
             },
         }
 
@@ -110,7 +112,18 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("invalid_task_id")
                 if not isinstance(title, str) or not title.strip() or len(title) > 512:
                     raise CompanionProtocolError("invalid_task_title")
-                self._task = {"task_id": task_id, "title": title.strip(), "state": "active"}
+                if self._task is not None:
+                    self._task["state"] = "interrupted"
+                    self._tasks.append(self._task)
+                    self.events.publish("task.state", task=self._task)
+                permission = self.permissions.snapshot()
+                self._task = {
+                    "task_id": task_id,
+                    "title": title.strip(),
+                    "state": "active",
+                    "permission_mode": permission.mode,
+                    "execution_enabled": permission.granted,
+                }
                 self.events.publish("task.state", task=self._task)
             elif command in {"task_complete", "task_interrupt"}:
                 task_id = value.get("task_id")
@@ -119,6 +132,8 @@ class CompanionRuntimeWorker:
                 if not isinstance(task_id, str) or self._task is None or self._task["task_id"] != task_id:
                     raise CompanionProtocolError("task_not_current")
                 self._task["state"] = "completed" if command == "task_complete" else "interrupted"
+                self._tasks.append(self._task)
+                self._tasks = self._tasks[-100:]
                 self.events.publish("task.state", task=self._task)
                 self._task = None
             elif command == "approval_response":
@@ -141,7 +156,10 @@ class CompanionRuntimeWorker:
         if self._closed:
             return
         self._closed = True
-        self._task = None
+        if self._task is not None:
+            self._task["state"] = "interrupted"
+            self._tasks.append(self._task)
+            self._task = None
         asyncio.run(self.session.close())
         self._write({"version": PROTOCOL_VERSION, "event": "runtime.closed", "data": {}})
 
