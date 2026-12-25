@@ -16,7 +16,7 @@ pub struct Frame {
     pub owner: Option<TargetBinding>,
 }
 
-pub trait Capture {
+pub trait Capture: Send {
     /// Re-read the display layout before bounds are used for a frame
     /// (#748). Default: no-op for backends that already read live
     /// coordinates (X11) or cannot change (portal snapshots). The session
@@ -53,7 +53,7 @@ pub enum AxAction {
     Insert(String),
 }
 
-pub trait Accessibility {
+pub trait Accessibility: Send {
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size. Reads only that process.
     /// Windows: UI Automation. Linux: AT-SPI.
@@ -63,7 +63,7 @@ pub trait Accessibility {
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
 }
 
-pub trait Input {
+pub trait Input: Send {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
     /// Post events. Background mode delivers to `target` only (no pointer
