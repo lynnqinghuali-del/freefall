@@ -202,6 +202,11 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
             json.dumps({"version": 1, "request_id": "bye", "command": "shutdown"}) + "\\n"
         )
         output = io.StringIO()
+
+        async def source():
+            await asyncio.Event().wait()
+            yield b"\\x00" * 960, 16000
+
         cfg = SimpleNamespace(
             decider="openai:gpt-test",
             provider="openai:gpt-main",
@@ -214,7 +219,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
                 run_worker(
                     commands,
                     output,
-                    source_factory=lambda: _FakeSTT(),
+                    source_factory=source,
                     stt_factory=lambda spec, config: _FakeSTT(),
                     config_loader=lambda spec, language: cfg,
                 ),
