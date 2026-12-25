@@ -29,7 +29,6 @@ pub struct RuntimeWorkerStatus {
     pub detail: String,
 }
 
-
 fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>) -> std::io::Result<Option<bool>> {
     out.clear();
     let mut oversized = false;
@@ -76,12 +75,12 @@ pub fn start_runtime_worker(
     state: State<'_, RuntimeWorkerState>,
     permission_mode: String,
 ) -> Result<RuntimeWorkerStatus, String> {
-    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
-    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
-    reap(&mut child, &mut stdin)?;
     if !matches!(permission_mode.as_str(), "preview" | "per_action" | "continuous") {
         return Err("invalid_permission_mode".into());
     }
+    let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
+    let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
+    reap(&mut child, &mut stdin)?;
     if child.is_none() {
         let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
         let mut command = Command::new(python);
@@ -110,15 +109,6 @@ pub fn start_runtime_worker(
                             }
                         }
                     }
-                    Err(_) => break,
-                }
-            }
-            let _ = event_app.emit("xiaoshen://runtime-worker", value);
-                                }
-                            }
-                        }
-                    }
-                    Ok(_) => { /* oversized line discarded */ }
                     Err(_) => break,
                 }
             }
@@ -158,14 +148,19 @@ pub fn set_runtime_permission_mode(
 pub fn revoke_runtime_permissions(
     app: AppHandle,
     state: State<'_, RuntimeWorkerState>,
+    permissions: State<'_, crate::permissions::PermissionState>,
 ) -> Result<(), String> {
+    *permissions.mode.lock().map_err(|_| "permission_state_poisoned")? = crate::permissions::PermissionMode::Preview;
     let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
     let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
     reap(&mut child, &mut stdin)?;
-    if child.is_none() { return Err("runtime_worker_not_connected".into()); }
+    if child.is_none() {
+        let _ = app.emit("xiaoshen://runtime-permission-revoked", ());
+        return Ok(());
+    }
     send(stdin.as_mut().ok_or("runtime_worker_stdin_unavailable")?,
         json!({"version":1,"command":"revoke_permissions"}))?;
-    let _ = app.emit("xiaoshen://runtime-revoke-requested", ());
+    let _ = app.emit("xiaoshen://runtime-permission-revoked", ());
     Ok(())
 }
 
@@ -176,16 +171,16 @@ pub fn set_runtime_task(
     title: String,
     action: String,
 ) -> Result<(), String> {
-    if task_id.trim().is_empty() || task_id.len() > 128 || title.trim().is_empty() || title.len() > 512 {
-        return Err("invalid_runtime_task".into());
-    }
-    if !matches!(action.as_str(), "start" | "complete" | "interrupt") {
-        return Err("invalid_runtime_task_action".into());
+    if task_id.trim().is_empty() || task_id.len() > 128 {
+        return Err("invalid_runtime_task_id".into());
     }
     let command = match action.as_str() {
-        "start" => json!({"version":1,"command":"task_start","task_id":task_id,"title":title}),
+        "start" if !title.trim().is_empty() && title.len() <= 512 =>
+            json!({"version":1,"command":"task_start","task_id":task_id,"title":title}),
         "complete" => json!({"version":1,"command":"task_complete","task_id":task_id}),
-        _ => json!({"version":1,"command":"task_interrupt","task_id":task_id}),
+        "interrupt" => json!({"version":1,"command":"task_interrupt","task_id":task_id}),
+        "start" => return Err("invalid_runtime_task_title".into()),
+        _ => return Err("invalid_runtime_task_action".into()),
     };
     let mut child = state.child.lock().map_err(|_| "runtime_worker_lock_failed")?;
     let mut stdin = state.stdin.lock().map_err(|_| "runtime_worker_lock_failed")?;
@@ -228,5 +223,22 @@ impl Drop for RuntimeWorkerState {
                 let _ = process.wait();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_bounded_line;
+    use std::io::{BufReader, Cursor};
+
+    #[test]
+    fn oversized_line_is_discarded_and_next_line_is_read() {
+        let mut bytes = vec![b'x'; 64 * 1024 + 2];
+        bytes.extend_from_slice(b"\n{\"version\":1}\n");
+        let mut reader = BufReader::new(Cursor::new(bytes));
+        let mut line = Vec::new();
+        assert_eq!(read_bounded_line(&mut reader, &mut line).unwrap(), Some(false));
+        assert_eq!(read_bounded_line(&mut reader, &mut line).unwrap(), Some(true));
+        assert_eq!(std::str::from_utf8(&line).unwrap(), "{\"version\":1}\n");
     }
 }
