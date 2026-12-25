@@ -113,3 +113,32 @@ def test_runtime_session_publishes_lifecycle_events():
         assert received[-1].data["cleanup_errors"] == []
 
     asyncio.run(run())
+
+
+def test_stop_execution_cancels_registered_commands_and_releases_all_input():
+    async def run():
+        cancelled = asyncio.Event()
+        calls = []
+
+        async def command():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        class Executor:
+            async def release_all(self):
+                calls.append("release_all")
+
+        task = asyncio.create_task(command())
+        await asyncio.sleep(0)
+        session = RuntimeSession(executor=Executor(), execution_tasks={task})
+        errors = await session.stop_execution()
+
+        assert errors == []
+        assert cancelled.is_set()
+        assert task.cancelled()
+        assert calls == ["release_all"]
+
+    asyncio.run(run())
