@@ -25,6 +25,7 @@ def build_brain_factory(
     ax_chain=None,
     front_app=None,
     confirmations: bool = True,
+    show_events: bool = True,
 ) -> Callable[[], object]:
     """Return a per-task Brain factory with a fresh safety gate per Brain.
 
@@ -69,7 +70,7 @@ def build_brain_factory(
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,
                 dry_run=not live,
-                show_events=True,
+                show_events=show_events,
             ),
         )
 
