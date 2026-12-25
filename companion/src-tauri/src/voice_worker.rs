@@ -19,8 +19,8 @@ pub struct VoiceWorkerState {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceWorkerStatus {
-    running: bool,
-    detail: String,
+    pub running: bool,
+    pub detail: String,
 }
 
 fn write_command(stdin: &mut ChildStdin, value: serde_json::Value) -> Result<(), String> {
