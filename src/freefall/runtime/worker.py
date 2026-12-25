@@ -35,19 +35,20 @@ class CompanionRuntimeWorker:
         self.events.subscribe(self._forward_event)
 
     def _write(self, value: dict[str, Any]) -> None:
-        line = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-        if len(line.encode("utf-8")) > 64 * 1024:
+        if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > 64 * 1024:
             return
         with self._write_lock:
+            if "event" in value:
+                self._sequence += 1
+                value["sequence"] = self._sequence
+            line = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
             sys.stdout.write(line + "\n")
             sys.stdout.flush()
 
     def _forward_event(self, event) -> None:
-        self._sequence += 1
         self._write({
             "version": PROTOCOL_VERSION,
             "event": event.type,
-            "sequence": self._sequence,
             "data": event.data,
         })
 
@@ -56,7 +57,6 @@ class CompanionRuntimeWorker:
         return {
             "version": PROTOCOL_VERSION,
             "event": "runtime.snapshot",
-            "sequence": self._sequence + 1,
             "data": {
                 "connected": not self._closed,
                 "desktop_control_enabled": False,
