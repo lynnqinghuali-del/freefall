@@ -161,7 +161,7 @@ class CompanionRuntimeWorker:
                 self._task["state"] = "completed" if command == "task_complete" else "interrupted"
                 self._tasks.append(self._task)
                 self._tasks = self._tasks[-100:]
-                self.events.publish("task.state", task=self._task)
+                self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
                 self._task = None
             elif command == "approval_response":
                 parsed = CompanionCommand.parse(raw)
