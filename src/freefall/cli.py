@@ -965,7 +965,6 @@ async def _run_async(args, cfg: Config) -> int:
     out = Printer(clock)
     tele = Telemetry(cfg.runs_dir, clock)
     from .runtime.session import RuntimeSession
-    from .providers._http import aclose_all
 
     session = RuntimeSession(telemetry=tele, close_http=aclose_all, on_close_error=lambda message: out(f"cleanup warning: {message}"))
     mode = "LIVE" if live else "dry-run (nothing is injected)"
@@ -973,22 +972,27 @@ async def _run_async(args, cfg: Config) -> int:
 
     from .runtime.models import build_model_runtime
 
-    model_runtime = build_model_runtime(
-        cfg,
-        key_available=lambda spec: _vendor_has_key(cfg, spec),
-        on_note=out,
-    )
-    provider, decider = model_runtime.provider, model_runtime.decider
-    decider_spec = model_runtime.decider_spec
-    out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)}")
-    tele.event(
-        "session",
-        version=__version__,
-        live=live,
-        provider=provider.name,
-        decider=decider_spec,
-        config={k: v for k, v in cfg.public_dict().items() if k not in {"key_envs", "base_urls"}},
-    )
+    try:
+        model_runtime = build_model_runtime(
+            cfg,
+            key_available=lambda spec: _vendor_has_key(cfg, spec),
+            on_note=out,
+        )
+        provider, decider = model_runtime.provider, model_runtime.decider
+        decider_spec = model_runtime.decider_spec
+        out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)}")
+        tele.event(
+            "session",
+            version=__version__,
+            live=live,
+            provider=provider.name,
+            decider=decider_spec,
+            config={k: v for k, v in cfg.public_dict().items() if k not in {"key_envs", "base_urls"}},
+        )
+
+    except BaseException:
+        await session.close()
+        raise
 
     killswitch = KillSwitch()
     from .runtime.execution import build_executor
@@ -1088,7 +1092,6 @@ async def _run_async(args, cfg: Config) -> int:
     texts = _task_texts(args)
     task_text = texts[0] if len(texts) == 1 else "\n".join(texts)
     listed = queue.from_texts(texts)
-    voice_task = None
     try:
         if args.voice or args.voice_file:
             from .audio.voice import TranscriptionFailed, VoiceDecisionFailed
@@ -1112,8 +1115,7 @@ async def _run_async(args, cfg: Config) -> int:
             if task_text is None:
                 out("no utterance addressed to the agent; nothing to do")
                 return 1
-            voice_task = brain._voice_task  # type: ignore[attr-defined]
-            session.voice_task = voice_task
+            session.voice_task = brain._voice_task  # type: ignore[attr-defined]
             listed = queue.TaskList([task_text])  # a spoken request is one task (its follow-ups go to this brain)
         if not task_text:
             out("nothing to do: pass --text or --voice/--voice-file")
