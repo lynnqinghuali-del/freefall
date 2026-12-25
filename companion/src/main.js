@@ -57,6 +57,65 @@ app.innerHTML = `
   </main>
 `;
 
+
+
+// A desktop confirmation is a separate UI surface; no action is approved by
+// merely receiving an event. The Rust command must receive an explicit choice.
+const approvalOverlay = document.createElement("section");
+approvalOverlay.id = "approval-overlay";
+approvalOverlay.className = "approval-overlay";
+approvalOverlay.hidden = true;
+approvalOverlay.innerHTML = `
+  <div class="approval-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-title">
+    <span class="eyebrow">SAFETY CONFIRMATION</span>
+    <h2 id="approval-title">小深请求执行一项操作</h2>
+    <p id="approval-summary"></p>
+    <p id="approval-reason" class="approval-reason"></p>
+    <div class="approval-actions">
+      <button id="approval-deny" class="approval-deny" type="button">拒绝</button>
+      <button id="approval-allow" type="button">允许本次操作</button>
+    </div>
+    <small id="approval-expiry"></small>
+  </div>
+`;
+document.body.append(approvalOverlay);
+
+let activeApproval = null;
+async function answerApproval(approved) {
+  const request = activeApproval;
+  if (!request) return;
+  activeApproval = null;
+  approvalOverlay.hidden = true;
+  try {
+    await invoke("resolve_approval", {
+      response: { requestId: request.requestId, approved }
+    });
+  } catch (error) {
+    console.error("approval response failed", error);
+  }
+}
+
+document.querySelector("#approval-deny").addEventListener("click", () => answerApproval(false));
+document.querySelector("#approval-allow").addEventListener("click", () => answerApproval(true));
+listen("xiaoshen://approval-request", (event) => {
+  const request = event.payload || {};
+  if (!request.requestId || !request.verb) return;
+  // If a second request arrives while a dialog is open, deny the old one.
+  if (activeApproval) answerApproval(false);
+  activeApproval = request;
+  document.querySelector("#approval-summary").textContent =
+    request.summary || ("操作类型：" + request.verb);
+  document.querySelector("#approval-reason").textContent =
+    request.reason || "此操作需要你的确认。";
+  document.querySelector("#approval-expiry").textContent =
+    "本次确认将在 " + (request.expiresInS || 90) + " 秒后失效；超时将自动拒绝。";
+  approvalOverlay.hidden = false;
+  document.querySelector("#approval-deny").focus();
+  window.setTimeout(() => {
+    if (activeApproval?.requestId === request.requestId) answerApproval(false);
+  }, Math.max(1, request.expiresInS || 90) * 1000);
+}).catch(() => {});
+
 const status = document.querySelector("#native-status");
 const connection = document.querySelector("#connection-label");
 const statePill = document.querySelector(".state-pill");
