@@ -66,6 +66,7 @@ pub fn publish_approval_request(
 #[tauri::command]
 pub fn resolve_approval(
     state: State<'_, ApprovalState>,
+    runtime: State<'_, crate::runtime_worker::RuntimeWorkerState>,
     response: ApprovalResponse,
 ) -> Result<bool, String> {
     if response.request_id.is_empty() || response.request_id.len() > 128 {
@@ -79,7 +80,9 @@ pub fn resolve_approval(
             let _ = sender.send(response.approved);
             Ok(true)
         }
-        None => Ok(false), // stale, expired or already answered: fail closed
+        None => crate::runtime_worker::respond_runtime_approval(
+            runtime, response.request_id, response.approved
+        ), // route Python Runtime approvals; stale ids still fail closed
     }
 }
 
