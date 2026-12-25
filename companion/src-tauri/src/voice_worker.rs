@@ -1,7 +1,9 @@
 //! Owns the Freefall Python voice worker process for the Companion UI.
 use serde::Serialize;
 use std::{
+    fs::{create_dir_all, OpenOptions},
     io::{BufRead, BufReader, Write},
+    path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::Mutex,
     thread,
@@ -24,6 +26,24 @@ pub struct VoiceWorkerStatus {
 }
 
 const MAX_WORKER_EVENT_BYTES: usize = 64 * 1024;
+
+fn log_voice_worker(message: &str) {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let directory = root.join("XiaoShen").join("logs");
+    if create_dir_all(&directory).is_err() {
+        return;
+    }
+    let path = directory.join("voice-worker.log");
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let _ = writeln!(file, "{timestamp} {message}");
+    }
+}
 
 /// Read one JSONL event without buffering beyond the protocol size limit.
 /// Oversized lines are drained and discarded so the next event can be read.
@@ -206,7 +226,24 @@ pub fn start_voice_worker(
                         // A malformed/legacy-codepage line must not kill the
                         // reader thread and silently disconnect later events.
                         if let Some(value) = decode_worker_event(&bytes) {
+                            let event = value
+                                .get("event")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("unknown");
+                            let state = value
+                                .get("state")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("-");
+                            let code = value
+                                .get("code")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("-");
+                            log_voice_worker(&format!(
+                                "event={event} state={state} code={code}"
+                            ));
                             let _ = event_app.emit("xiaoshen://voice-worker", value);
+                        } else {
+                            log_voice_worker("discarded malformed worker event");
                         }
                     }
                     Err(_) => break,
@@ -214,8 +251,10 @@ pub fn start_voice_worker(
             }
             // EOF means the output stream closed, not necessarily that the
             // child process exited. The authoritative state is Child::try_wait.
+            log_voice_worker("worker stdout reached EOF");
             let _ = event_app.emit("xiaoshen://voice-worker-output-closed", ());
         });
+        log_voice_worker(&format!("spawned worker pid={}", child.id()));
         *stdin_slot = Some(stdin);
         *child_slot = Some(child);
     }
@@ -230,10 +269,15 @@ pub fn start_voice_worker(
     if language.len() > 16 || language.contains('\n') || language.contains('\r') {
         return Err("语音语言配置无效".into());
     }
+    let worker_pid = child_slot.as_ref().map(Child::id);
+    log_voice_worker(&format!(
+        "start requested reused_worker={reused_worker} pid={worker_pid:?}"
+    ));
     let input = stdin_slot.as_mut().ok_or_else(|| "语音进程输入管道不可用".to_string())?;
     if reused_worker {
         // A previous start may have failed while leaving the JSONL worker alive.
         // Reset its voice task explicitly before asking it to start again.
+        log_voice_worker("sending stop before retry start");
         write_command(input, serde_json::json!({
             "version": 1,
             "request_id": "companion-restart-stop",
@@ -252,6 +296,7 @@ pub fn start_voice_worker(
         "stt": stt, "language": language
     });
     write_command(input, command)?;
+    log_voice_worker("start command written to worker stdin");
     Ok(VoiceWorkerStatus {
         running: true,
         detail: "语音工作进程已启动，正在初始化语音服务".into(),
