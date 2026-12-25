@@ -1,0 +1,80 @@
+"""Session resource ownership and deterministic shutdown for all Freefall hosts."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+
+@dataclass
+class RuntimeSession:
+    """Own resources created during one agent session.
+
+    Resources are attached as they become available, so a caller can invoke
+    close() after any partial startup failure. Shutdown is idempotent and
+    best-effort: one cleanup failure never prevents later resources closing.
+    """
+
+    executor: Any = None
+    capture: Any = None
+    monitor: Any = None
+    tasks: Any = None
+    telemetry: Any = None
+    voice_task: asyncio.Task | None = None
+    close_http: Callable[[], Any] | None = None
+    on_close_error: Callable[[str], None] | None = None
+    _closed: bool = field(default=False, init=False, repr=False)
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    async def close(self) -> list[str]:
+        if self._closed:
+            return []
+        self._closed = True
+        errors: list[str] = []
+
+        async def attempt(label: str, action: Callable[[], Any] | None, *, await_result: bool = False) -> None:
+            if action is None:
+                return
+            try:
+                result = action()
+                if await_result or asyncio.iscoroutine(result):
+                    await result
+            except Exception as exc:  # cleanup must continue after a failed resource
+                message = f"{label}: {exc}"
+                errors.append(message)
+                if self.on_close_error:
+                    try:
+                        self.on_close_error(message)
+                    except Exception:
+                        pass
+
+        # Stop producers first; then release held OS input and close shared
+        # services/storage. Cancelling the voice task is not enough: await it.
+        if self.voice_task is not None:
+            task = self.voice_task
+            if not task.done():
+                task.cancel()
+            try:
+                await asyncio.gather(task, return_exceptions=True)
+            except Exception as exc:
+                message = f"voice task: {exc}"
+                errors.append(message)
+                if self.on_close_error:
+                    self.on_close_error(message)
+            self.voice_task = None
+
+        await attempt("input monitor", self.monitor.stop if self.monitor is not None else None)
+        self.monitor = None
+        await attempt("capture", self.capture.close if self.capture is not None else None)
+        self.capture = None
+        await attempt("release input", self.executor.release_all if self.executor is not None else None)
+        await attempt("HTTP clients", self.close_http, await_result=True)
+        await attempt("task store", self.tasks.close if self.tasks is not None else None)
+        self.tasks = None
+        await attempt("telemetry", self.telemetry.close if self.telemetry is not None else None)
+        self.telemetry = None
+        return errors
