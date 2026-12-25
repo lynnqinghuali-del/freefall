@@ -22,6 +22,14 @@ struct RuntimeSnapshot {
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+struct VoiceSetting {
+    enabled: bool,
+    engine_available: bool,
+    message: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct RecentTasksResult {
     available: bool,
     tasks: Vec<RecentTask>,
@@ -34,6 +42,38 @@ struct RecentTask {
     task_id: String,
     title: String,
     state: String,
+}
+
+fn voice_setting_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let mut path = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    path.push("voice-setting.txt");
+    Ok(path)
+}
+
+#[tauri::command]
+fn get_voice_setting(app: tauri::AppHandle) -> Result<VoiceSetting, String> {
+    let path = voice_setting_path(&app)?;
+    let enabled = std::fs::read_to_string(path)
+        .map(|value| value.trim() == "true")
+        .unwrap_or(false);
+    Ok(VoiceSetting {
+        enabled,
+        engine_available: false,
+        message: if enabled {
+            "已保存开启意向；语音引擎尚未接入，因此不会访问麦克风或后台监听。".into()
+        } else {
+            "语音指令当前关闭。语音引擎尚未接入，不会访问麦克风或后台监听。".into()
+        },
+    })
+}
+
+#[tauri::command]
+fn set_voice_setting(app: tauri::AppHandle, enabled: bool) -> Result<VoiceSetting, String> {
+    let path = voice_setting_path(&app)?;
+    std::fs::write(&path, if enabled { "true" } else { "false" })
+        .map_err(|e| format!("保存语音设置失败：{e}"))?;
+    get_voice_setting(app)
 }
 
 #[tauri::command]
@@ -77,6 +117,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_companion_status,
             get_runtime_snapshot,
+            get_voice_setting,
+            set_voice_setting,
             get_recent_tasks
         ])
         .run(tauri::generate_context!())
