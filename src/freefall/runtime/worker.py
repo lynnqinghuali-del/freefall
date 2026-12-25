@@ -1,0 +1,176 @@
+"""Companion JSONL Runtime Worker.
+
+This worker owns one RuntimeSession and its permission state. It deliberately
+starts without a desktop executor: connection/permission synchronization is
+available, but desktop control remains disabled until a platform runtime is
+attached by the host.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from typing import Any
+
+from .companion_protocol import CompanionCommand, CompanionProtocolError, PROTOCOL_VERSION
+from .host import RuntimeEventBus, ApprovalBroker
+from .permissions import PermissionManager
+from .session import RuntimeSession
+from ..clock import SessionClock
+
+
+class CompanionRuntimeWorker:
+    def __init__(self) -> None:
+        self.clock = SessionClock()
+        self.events = RuntimeEventBus(self.clock)
+        self.permissions = PermissionManager(mode="preview", scope="session")
+        self.approvals = ApprovalBroker(self.events)
+        self.session = RuntimeSession(events=self.events, approvals=self.approvals, permissions=self.permissions)
+        self._write_lock = threading.Lock()
+        self._sequence = 0
+        self._task: dict[str, Any] | None = None
+        self._closed = False
+        self.events.subscribe(self._forward_event)
+
+    def _write(self, value: dict[str, Any]) -> None:
+        line = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        if len(line.encode("utf-8")) > 64 * 1024:
+            return
+        with self._write_lock:
+            sys.stdout.write(line + "\\n")
+            sys.stdout.flush()
+
+    def _forward_event(self, event) -> None:
+        self._sequence += 1
+        self._write({
+            "version": PROTOCOL_VERSION,
+            "event": event.type,
+            "sequence": self._sequence,
+            "data": event.data,
+        })
+
+    def snapshot(self) -> dict[str, Any]:
+        permission = self.permissions.snapshot()
+        return {
+            "version": PROTOCOL_VERSION,
+            "event": "runtime.snapshot",
+            "sequence": self._sequence + 1,
+            "data": {
+                "connected": not self._closed,
+                "desktop_control_enabled": False,
+                "state": "ready" if not self._closed else "closed",
+                "permission": {
+                    "mode": permission.mode,
+                    "scope": permission.scope,
+                    "granted": permission.granted,
+                    "generation": permission.generation,
+                },
+                "task": self._task,
+            },
+        }
+
+    def handle(self, raw: str) -> bool:
+        try:
+            value = json.loads(raw)
+            if not isinstance(value, dict) or value.get("version") != PROTOCOL_VERSION:
+                raise CompanionProtocolError("unsupported_protocol_version")
+            command = value.get("command")
+            if command == "shutdown":
+                if set(value) != {"version", "command"}:
+                    raise CompanionProtocolError("unknown_field")
+                self.close()
+                return False
+            if command == "set_permission_mode":
+                parsed = CompanionCommand.parse(raw)
+                snapshot = self.permissions.set_mode(parsed.mode)
+                self.events.publish(
+                    "permission.changed",
+                    mode=snapshot.mode,
+                    scope=snapshot.scope,
+                    granted=snapshot.granted,
+                    generation=snapshot.generation,
+                )
+            elif command == "revoke_permissions":
+                if set(value) != {"version", "command"}:
+                    raise CompanionProtocolError("unknown_field")
+                snapshot = self.permissions.revoke()
+                self.events.publish("permission.changed", mode=snapshot.mode,
+                    scope=snapshot.scope, granted=False, generation=snapshot.generation)
+                # No desktop executor is attached in this worker phase. This
+                # event is the mandatory cancellation/release signal for the
+                # platform execution adapter when it is connected.
+                self.events.publish("runtime.stop_requested", reason="permission_revoked",
+                    release_all_inputs=True)
+            elif command == "task_start":
+                task_id, title = value.get("task_id"), value.get("title")
+                if set(value) != {"version", "command", "task_id", "title"}:
+                    raise CompanionProtocolError("unknown_field")
+                if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
+                    raise CompanionProtocolError("invalid_task_id")
+                if not isinstance(title, str) or not title.strip() or len(title) > 512:
+                    raise CompanionProtocolError("invalid_task_title")
+                self._task = {"task_id": task_id, "title": title.strip(), "state": "active"}
+                self.events.publish("task.state", task=self._task)
+            elif command in {"task_complete", "task_interrupt"}:
+                task_id = value.get("task_id")
+                if set(value) != {"version", "command", "task_id"}:
+                    raise CompanionProtocolError("unknown_field")
+                if not isinstance(task_id, str) or self._task is None or self._task["task_id"] != task_id:
+                    raise CompanionProtocolError("task_not_current")
+                self._task["state"] = "completed" if command == "task_complete" else "interrupted"
+                self.events.publish("task.state", task=self._task)
+                self._task = None
+            elif command == "approval_response":
+                parsed = CompanionCommand.parse(raw)
+                resolved = self.approvals.resolve(parsed.request_id, parsed.approved)
+                self.events.publish("approval.resolved", request_id=parsed.request_id, resolved=resolved)
+            elif command == "snapshot":
+                if set(value) != {"version", "command"}:
+                    raise CompanionProtocolError("unknown_field")
+                self._write(self.snapshot())
+            else:
+                raise CompanionProtocolError("invalid_command")
+            return True
+        except (ValueError, TypeError, KeyError) as exc:
+            reason = str(exc) if isinstance(exc, CompanionProtocolError) else "invalid_command_payload"
+            self._write({"version": PROTOCOL_VERSION, "event": "runtime.error", "data": {"error": reason}})
+            return True
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._task = None
+        self.session.close()
+        self._write({"version": PROTOCOL_VERSION, "event": "runtime.closed", "data": {}})
+
+
+def main() -> int:
+    worker = CompanionRuntimeWorker()
+    worker._write({
+        "version": PROTOCOL_VERSION,
+        "event": "runtime.ready",
+        "data": {
+            "connected": True,
+            "desktop_control_enabled": False,
+            "permission_mode": "preview",
+            "detail": "Runtime Worker 已连接；桌面执行适配器尚未启用。",
+        },
+    })
+    try:
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            if len(line.encode("utf-8")) > 64 * 1024:
+                worker._write({"version": PROTOCOL_VERSION, "event": "runtime.error",
+                    "data": {"error": "message_too_large"}})
+                continue
+            if not worker.handle(line):
+                break
+    finally:
+        worker.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
