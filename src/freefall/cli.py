@@ -965,7 +965,6 @@ async def _run_async(args, cfg: Config) -> int:
     clock = SessionClock()
     out = Printer(clock)
     tele = Telemetry(cfg.runs_dir, clock)
-    from .runtime.session import RuntimeSession
 
     session = RuntimeSession(telemetry=tele, close_http=aclose_all, on_close_error=lambda message: out(f"cleanup warning: {message}"))
     mode = "LIVE" if live else "dry-run (nothing is injected)"
@@ -998,7 +997,11 @@ async def _run_async(args, cfg: Config) -> int:
     killswitch = KillSwitch()
     from .runtime.execution import build_executor
 
-    executor = build_executor(live=live, clock=clock, killswitch=killswitch)
+    try:
+        executor = build_executor(live=live, clock=clock, killswitch=killswitch)
+    except BaseException:
+        await session.close()
+        raise
     session.executor = executor
     call_soon = asyncio.get_running_loop().call_soon_threadsafe
 
