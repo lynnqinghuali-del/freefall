@@ -45,3 +45,17 @@ h2 { margin: 5px 0 0; font-size: 17px; }
 .quick-card small { color: #71839b; font-size: 10px; }
 footer { margin-top: 24px; color: #596a80; font-size: 10px; }
 @media (max-width: 600px) { .shell { width: calc(100% - 28px); } .welcome { padding-top: 55px; } .quick-links { grid-template-columns: 1fr; } .composer-footer { align-items: flex-start; flex-direction: column; } }
+
+
+.voice-panel { margin-top: 16px; padding: 19px; }
+.switch-row { display: inline-flex; align-items: center; gap: 9px; margin: 0; color: #b8c8d8; font-size: 11px; cursor: pointer; }
+.switch-row input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch-track { display: inline-flex; align-items: center; width: 40px; height: 23px; padding: 3px; border: 1px solid #40516a; border-radius: 99px; background: #263348; transition: background .15s ease; }
+.switch-thumb { width: 15px; height: 15px; border-radius: 50%; background: #a7b5c5; transition: transform .15s ease, background .15s ease; }
+.switch-row input:checked + .switch-track { border-color: #69c7c1; background: #287c7a; }
+.switch-row input:checked + .switch-track .switch-thumb { transform: translateX(16px); background: #eafffb; }
+.switch-row input:focus-visible + .switch-track { outline: 2px solid #9be7df; outline-offset: 3px; }
+.switch-row input:disabled + .switch-track { opacity: .55; cursor: wait; }
+.voice-description { margin: 13px 0 10px; color: #8294aa; font-size: 11px; line-height: 1.7; }
+.voice-meta { display: flex; align-items: center; gap: 7px; color: #72869e; font-size: 10px; }
+.voice-dot { width: 6px; height: 6px; border-radius: 50%; background: #d6a95d; }
