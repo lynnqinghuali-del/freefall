@@ -58,9 +58,19 @@ fn read_bounded_line<R: std::io::BufRead>(
 /// Decode one UTF-8 JSONL event without allowing a malformed line to
 /// terminate the worker reader thread.
 fn decode_worker_event(bytes: &[u8]) -> Option<serde_json::Value> {
-    if bytes.len() > MAX_WORKER_EVENT_BYTES { return None; }
+    if bytes.len() > MAX_WORKER_EVENT_BYTES {
+        return None;
+    }
     let line = String::from_utf8_lossy(bytes);
-    serde_json::from_str::<serde_json::Value>(line.trim_end()).ok()
+    let value = serde_json::from_str::<serde_json::Value>(line.trim_end()).ok()?;
+    if value.get("version").and_then(serde_json::Value::as_u64) != Some(1) {
+        return None;
+    }
+    let event = value.get("event").and_then(serde_json::Value::as_str)?;
+    if !matches!(event, "ready" | "state" | "models" | "transcript" | "intent" | "error" | "stopped") {
+        return None;
+    }
+    Some(value)
 }
 
 #[cfg(test)]
@@ -76,6 +86,14 @@ mod tests {
         let event = decode_worker_event(valid).expect("valid event should decode");
         assert_eq!(event["event"], "state");
         assert_eq!(event["state"], "error");
+    }
+
+    #[test]
+    fn rejects_unknown_versions_events_and_non_object_payloads() {
+        assert!(super::decode_worker_event(br#"{"event":"ready"}"#).is_none());
+        assert!(super::decode_worker_event(br#"{"version":2,"event":"ready"}"#).is_none());
+        assert!(super::decode_worker_event(br#"{"version":1,"event":"execute"}"#).is_none());
+        assert!(super::decode_worker_event(br#"[]"#).is_none());
     }
 
     #[test]
