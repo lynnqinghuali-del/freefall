@@ -26,6 +26,7 @@ pub struct VoiceWorkerStatus {
 /// Decode one UTF-8 JSONL event without allowing a malformed line to
 /// terminate the worker reader thread.
 fn decode_worker_event(bytes: &[u8]) -> Option<serde_json::Value> {
+    if bytes.len() > 64 * 1024 { return None; }
     let line = String::from_utf8_lossy(bytes);
     serde_json::from_str::<serde_json::Value>(line.trim_end()).ok()
 }
@@ -48,7 +49,7 @@ mod tests {
     #[test]
     fn oversized_worker_events_are_rejected_by_reader_contract() {
         let line = vec![b'a'; 64 * 1024 + 1];
-        assert!(line.len() > 64 * 1024);
+        assert!(decode_worker_event(&line).is_none());
     }
 }
 
