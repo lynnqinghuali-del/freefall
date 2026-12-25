@@ -133,7 +133,7 @@ class ApprovalBroker:
     def resolve(self, request_id: str, approved: bool) -> bool:
         """Resolve one pending request. Returns False for unknown/stale ids."""
         with self._lock:
-            pending = self._pending.get(request_id)
+            pending = self._pending.pop(request_id, None)
         if pending is None:
             return False
         loop, future = pending
