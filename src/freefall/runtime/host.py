@@ -176,6 +176,13 @@ class HostRuntime:
         session.approvals = self.approvals
         session.permissions = self.permissions
 
+    def build_brain_factory(self, **dependencies):
+        """Build per-task Brains with this host's session permission manager."""
+        from .brain import build_brain_factory
+
+        dependencies.setdefault("permission_manager", self.permissions)
+        return build_brain_factory(**dependencies)
+
 
 def build_host_runtime(
     clock: SessionClock,
