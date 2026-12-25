@@ -96,8 +96,32 @@ class CompanionSessionHost:
                 brain = self._brain_factory()
                 self._active_brain = brain
                 try:
-                    result = await brain.run(item.text)
-                    outcome = SessionTaskResult(item.task_id, str(getattr(result, "status", "unknown")), str(getattr(result, "summary", ""))[:4096])
+                    request = None
+
+                    def register_task() -> None:
+                        nonlocal request
+                        store = getattr(brain, "tasks", None)
+                        add = getattr(store, "add", None)
+                        if not callable(add):
+                            raise RuntimeError("brain_task_store_unavailable")
+                        request = add(item.text, activate=True)
+                        brain.note_task_id = request.id
+
+                    result = await brain.run(item.text, under_lock=register_task)
+                    outcome = SessionTaskResult(
+                        item.task_id,
+                        str(getattr(result, "status", "unknown")),
+                        str(getattr(result, "summary", ""))[:4096],
+                    )
+                    if request is None:
+                        raise RuntimeError("brain_did_not_register_task")
+                    if outcome.status == "done":
+                        store = getattr(brain, "tasks", None)
+                        get_record = getattr(store, "get", None)
+                        mark_done = getattr(store, "done", None)
+                        record = get_record(request.id) if callable(get_record) else None
+                        if record is not None and getattr(record, "status", None) != "done" and callable(mark_done):
+                            mark_done(request.id)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
