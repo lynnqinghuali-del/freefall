@@ -102,7 +102,33 @@ fn decode_worker_event(bytes: &[u8]) -> Option<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_worker_event;
+    use super::{decode_worker_event, write_start_commands};
+
+    #[test]
+    fn retrying_a_reused_worker_writes_stop_before_start() {
+        let mut input = Vec::new();
+        write_start_commands(
+            &mut input,
+            true,
+            serde_json::json!({
+                "version": 1,
+                "request_id": "start-2",
+                "command": "start",
+                "stt": "parakeet:v3",
+                "language": "zh"
+            }),
+        )
+        .unwrap();
+
+        let commands: Vec<serde_json::Value> = String::from_utf8(input)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0]["command"], "stop");
+        assert_eq!(commands[1]["command"], "start");
+    }
 
     #[test]
     fn malformed_utf8_or_json_line_does_not_prevent_next_event() {
@@ -148,13 +174,34 @@ mod tests {
     }
 }
 
-fn write_command(stdin: &mut ChildStdin, value: serde_json::Value) -> Result<(), String> {
+fn write_command<W: Write>(stdin: &mut W, value: serde_json::Value) -> Result<(), String> {
     serde_json::to_writer(&mut *stdin, &value)
         .map_err(|e| format!("编码语音指令失败：{e}"))?;
     stdin
         .write_all(b"\n")
         .map_err(|e| format!("发送语音指令失败：{e}"))?;
     stdin.flush().map_err(|e| format!("刷新语音指令失败：{e}"))
+}
+
+fn write_start_commands<W: Write>(
+    input: &mut W,
+    reused_worker: bool,
+    start: serde_json::Value,
+) -> Result<(), String> {
+    if reused_worker {
+        log_voice_worker("sending stop before retry start");
+        write_command(
+            input,
+            serde_json::json!({
+                "version": 1,
+                "request_id": "companion-restart-stop",
+                "command": "stop"
+            }),
+        )?;
+    }
+    write_command(input, start)?;
+    log_voice_worker("start command written to worker stdin");
+    Ok(())
 }
 
 #[tauri::command]
@@ -274,16 +321,8 @@ pub fn start_voice_worker(
         "start requested reused_worker={reused_worker} pid={worker_pid:?}"
     ));
     let input = stdin_slot.as_mut().ok_or_else(|| "语音进程输入管道不可用".to_string())?;
-    if reused_worker {
-        // A previous start may have failed while leaving the JSONL worker alive.
-        // Reset its voice task explicitly before asking it to start again.
-        log_voice_worker("sending stop before retry start");
-        write_command(input, serde_json::json!({
-            "version": 1,
-            "request_id": "companion-restart-stop",
-            "command": "stop"
-        }))?;
-    }
+    // A previous start may have failed while leaving the JSONL worker alive.
+    // Reset its voice task explicitly before asking it to start again.
     let request_id = format!(
         "companion-start-{}",
         std::time::SystemTime::now()
@@ -295,8 +334,7 @@ pub fn start_voice_worker(
         "version": 1, "request_id": request_id, "command": "start",
         "stt": stt, "language": language
     });
-    write_command(input, command)?;
-    log_voice_worker("start command written to worker stdin");
+    write_start_commands(input, reused_worker, command)?;
     Ok(VoiceWorkerStatus {
         running: true,
         detail: "语音工作进程已启动，正在初始化语音服务".into(),
