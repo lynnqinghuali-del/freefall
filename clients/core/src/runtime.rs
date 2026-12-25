@@ -507,6 +507,103 @@ pub fn run_worker<H: RuntimeHandler>(
 mod tests {
     use super::*;
 
+    #[derive(Clone, Default)]
+    struct FakeHandler {
+        submitted: std::sync::Arc<std::sync::Mutex<Vec<(u64, String)>>>,
+        stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl RuntimeHandler for FakeHandler {
+        fn initialize(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn submit_task(&mut self, task_id: u64, task: &str) -> Result<(), String> {
+            self.submitted
+                .lock()
+                .map_err(|_| "fake handler lock poisoned".to_string())?
+                .push((task_id, task.to_owned()));
+            Ok(())
+        }
+
+        fn take_over(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<(), String> {
+            self.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn shutdown(&mut self) -> Result<(), String> {
+            self.shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn worker_forwards_task_payload_and_stops_handler() {
+        use std::sync::atomic::Ordering;
+        use std::thread;
+
+        let channels = RuntimeChannels::new(2, 16);
+        let command_tx = channels.commands_tx.clone();
+        let control_tx = channels.controls_tx.clone();
+        let event_rx = channels.events_rx;
+        let handler = FakeHandler::default();
+        let submitted = handler.submitted.clone();
+        let stopped = handler.stopped.clone();
+        let shutdown = handler.shutdown.clone();
+
+        let worker = thread::spawn(move || run_worker("worker-session", channels, handler));
+
+        let mut saw_ready = false;
+        for _ in 0..4 {
+            if let Ok(event) = event_rx.recv_timeout(std::time::Duration::from_secs(1)) {
+                if event.event == RuntimeEvent::StateChanged { state: RuntimeState::Ready } {
+                    saw_ready = true;
+                    break;
+                }
+            }
+        }
+        assert!(saw_ready, "worker did not publish Ready");
+
+        try_submit(
+            &command_tx,
+            RuntimeCommand::SubmitTask {
+                session_id: "worker-session".into(),
+                task: "inspect a document".into(),
+            },
+        )
+        .unwrap();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let accepted = submitted
+                .lock()
+                .map(|items| items.iter().any(|(_, task)| task == "inspect a document"))
+                .unwrap_or(false);
+            if accepted {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "task was not forwarded");
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        send_control(
+            &control_tx,
+            RuntimeControl::Stop {
+                session_id: "worker-session".into(),
+            },
+        )
+        .unwrap();
+        worker.join().unwrap();
+
+        assert!(stopped.load(Ordering::SeqCst));
+        assert!(shutdown.load(Ordering::SeqCst));
+    }
+
     #[test]
     fn task_queue_is_bounded_and_reports_backpressure() {
         let channels = RuntimeChannels::new(1, 1);
