@@ -86,8 +86,12 @@ class CompanionRuntimeWorker:
             if command == "set_permission_mode":
                 parsed = CompanionCommand.parse(raw)
                 snapshot = self.permissions.set_mode(parsed.mode)
+                if self._task is not None:
+                    self._task["permission_mode"] = snapshot.mode
+                    self._task["execution_enabled"] = snapshot.granted
+                    self._task["permission_generation"] = snapshot.generation
+                    self.events.publish("task.state", task=self._task)
                 self.events.publish(
-                    "permission.changed",
                     mode=snapshot.mode,
                     scope=snapshot.scope,
                     granted=snapshot.granted,
@@ -98,6 +102,13 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("unknown_field")
                 snapshot = self.permissions.revoke()
                 cleanup_errors = asyncio.run(self.session.stop_execution())
+                if self._task is not None:
+                    self._task["state"] = "interrupted"
+                    self._task["interrupt_reason"] = "permission_revoked"
+                    self._tasks.append(self._task)
+                    self._tasks = self._tasks[-100:]
+                    self.events.publish("task.state", task=self._task)
+                    self._task = None
                 self.events.publish("permission.changed", mode=snapshot.mode,
                     scope=snapshot.scope, granted=False, generation=snapshot.generation)
                 self.events.publish("runtime.stop_requested", reason="permission_revoked",
@@ -121,6 +132,7 @@ class CompanionRuntimeWorker:
                     "state": "active",
                     "permission_mode": permission.mode,
                     "execution_enabled": permission.granted,
+                    "permission_generation": permission.generation,
                 }
                 self.events.publish("task.state", task=self._task)
             elif command in {"task_complete", "task_interrupt"}:
