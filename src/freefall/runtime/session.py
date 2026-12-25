@@ -24,6 +24,7 @@ class RuntimeSession:
     telemetry: Any = None
     voice_task: asyncio.Task | None = None
     close_http: Callable[[], Any] | None = None
+    events: Any = None
     on_close_error: Callable[[str], None] | None = None
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -36,6 +37,11 @@ class RuntimeSession:
             return []
         self._closed = True
         errors: list[str] = []
+        if self.events is not None:
+            try:
+                self.events.publish("session.closing")
+            except Exception:
+                pass
 
         async def attempt(label: str, action: Callable[[], Any] | None) -> None:
             if action is None:
@@ -81,4 +87,9 @@ class RuntimeSession:
         self.tasks = None
         await attempt("telemetry", self.telemetry.close if self.telemetry is not None else None)
         self.telemetry = None
+        if self.events is not None:
+            try:
+                self.events.publish("session.closed", cleanup_errors=list(errors))
+            except Exception:
+                pass
         return errors
