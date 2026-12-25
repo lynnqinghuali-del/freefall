@@ -71,7 +71,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
                 output,
                 source_factory=source,
                 stt_factory=lambda spec, cfg: _FakeSTT(),
-                config_loader=lambda spec, language: object(),
+                config_loader=lambda spec, language: SimpleNamespace(decider="local", api_key=lambda vendor: None),
             ),
             timeout=3,
         )
