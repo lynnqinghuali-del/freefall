@@ -193,5 +193,39 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(e.get("event") == "state" and e.get("state") == "listening" for e in events))
 
 
+    async def test_models_event_reports_when_decider_falls_back_to_local(self):
+        commands = io.StringIO(
+            json.dumps({
+                "version": 1, "request_id": "fallback", "command": "start",
+                "stt": "fake:test", "language": "zh",
+            }) + "\\n" +
+            json.dumps({"version": 1, "request_id": "bye", "command": "shutdown"}) + "\\n"
+        )
+        output = io.StringIO()
+        cfg = SimpleNamespace(
+            decider="openai:gpt-test",
+            provider="openai:gpt-main",
+            api_key=lambda vendor: None,
+        )
+        with patch("freefall.cli._key_vendor", return_value="openai"), patch(
+            "freefall.decide.get_decider", return_value=object()
+        ):
+            await asyncio.wait_for(
+                run_worker(
+                    commands,
+                    output,
+                    source_factory=lambda: _FakeSTT(),
+                    stt_factory=lambda spec, config: _FakeSTT(),
+                    config_loader=lambda spec, language: cfg,
+                ),
+                timeout=2,
+            )
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        models = next(event for event in events if event["event"] == "models")
+        self.assertTrue(models["decider_fallback"])
+        self.assertEqual(models["decider_fallback_reason"], "missing_api_key")
+        self.assertEqual(models["decider"], {"vendor": "local", "model": ""})
+
+
 if __name__ == "__main__":
     unittest.main()
