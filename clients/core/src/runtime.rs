@@ -381,9 +381,9 @@ impl<T: Transport + Send + 'static> RuntimeHandler for FreefallClientHandler<T> 
         self.client.send_text(task)
     }
 
-    fn tick(&mut self) -> Result<(), String> {
+    fn tick(&mut self) -> Result<Option<RuntimeSignal>, String> {
         if !self.started || self.client.stopped() {
-            return Ok(());
+            return Ok(None);
         }
         let decision = self.client.poll_user()?;
         match decision {
