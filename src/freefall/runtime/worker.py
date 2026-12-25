@@ -7,6 +7,7 @@ attached by the host.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import threading
@@ -141,7 +142,7 @@ class CompanionRuntimeWorker:
             return
         self._closed = True
         self._task = None
-        self.session.close()
+        asyncio.run(self.session.close())
         self._write({"version": PROTOCOL_VERSION, "event": "runtime.closed", "data": {}})
 
 
