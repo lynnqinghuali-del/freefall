@@ -181,6 +181,7 @@ class HostRuntime:
         from .brain import build_brain_factory
 
         dependencies.setdefault("permission_manager", self.permissions)
+        dependencies.setdefault("confirm", self.approvals.confirm)
         return build_brain_factory(**dependencies)
 
 
