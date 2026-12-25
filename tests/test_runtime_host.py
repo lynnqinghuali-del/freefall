@@ -43,3 +43,21 @@ def test_host_printer_emits_structured_redacted_log_and_fallback():
     assert received[0].type == "brain.log"
     assert received[0].data["message"] == "agent says hello"
     assert fallback == ["agent says hello"]
+
+
+def test_host_build_brain_factory_always_injects_owned_permission_manager(monkeypatch):
+    from freefall.runtime import brain as brain_runtime
+
+    clock = SessionClock()
+    host = build_host_runtime(clock)
+    seen = {}
+
+    def fake_factory(**kwargs):
+        seen.update(kwargs)
+        return "factory"
+
+    monkeypatch.setattr(brain_runtime, "build_brain_factory", fake_factory)
+    result = host.build_brain_factory(cfg=object(), live=True)
+
+    assert result == "factory"
+    assert seen["permission_manager"] is host.permissions
