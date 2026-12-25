@@ -141,7 +141,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
                 raise OSError("microphone unavailable")
             opened.set()
             try:
-                yield b"\\x00" * 960, 16000
+                yield b"\x00" * 960, 16000
                 await asyncio.Event().wait()
             finally:
                 closed.set()
