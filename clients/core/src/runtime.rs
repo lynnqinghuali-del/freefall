@@ -6,7 +6,7 @@
 //! owner of Client, transports, capture, accessibility and input backends.
 
 use std::sync::mpsc::{
-    self, Receiver, SendError, Sender, SyncSender, TrySendError,
+    self, Receiver, RecvTimeoutError, SendError, Sender, SyncSender, TryRecvError, TrySendError,
 };
 
 /// Stable identifier for one runtime session.
@@ -322,6 +322,179 @@ pub fn send_control(
     control: RuntimeControl,
 ) -> Result<(), SendError<RuntimeControl>> {
     tx.send(control)
+}
+
+/// Adapter implemented by the session owner. Implementations must keep
+/// each method bounded and must not block waiting for task completion; the
+/// runtime worker needs to keep polling the control channel for Stop/TakeOver.
+pub trait RuntimeHandler: Send + 'static {
+    fn initialize(&mut self) -> Result<(), String>;
+    fn submit_task(&mut self, task_id: u64, task: &str) -> Result<(), String>;
+    fn take_over(&mut self) -> Result<(), String>;
+    fn stop(&mut self) -> Result<(), String>;
+    fn shutdown(&mut self) -> Result<(), String>;
+}
+
+/// Single-threaded coordinator loop. Run this function on a dedicated worker
+/// thread. The handler (and, in the next integration step, the Freefall Client
+/// and OS backends) is exclusively owned by this thread.
+pub fn run_worker<H: RuntimeHandler>(
+    session_id: impl Into<SessionId>,
+    channels: RuntimeChannels,
+    mut handler: H,
+) {
+    use std::time::Duration;
+
+    let RuntimeChannels {
+        commands_rx,
+        controls_rx,
+        events_tx,
+        ..
+    } = channels;
+    let mut core = RuntimeCore::new(session_id);
+    let mut sequencer = EventSequencer::new();
+
+    let emit = |sequencer: &mut EventSequencer, event: RuntimeEvent| {
+        let Ok(envelope) = sequencer.wrap(core.session_id().to_owned(), event) else {
+            return;
+        };
+        // Event delivery is deliberately non-blocking. A disconnected or
+        // slow UI must never stall control polling.
+        let _ = try_emit(&events_tx, envelope);
+    };
+
+    if core.transition(RuntimeState::Connecting).is_ok() {
+        emit(&mut sequencer, RuntimeEvent::StateChanged {
+            state: RuntimeState::Connecting,
+        });
+    }
+
+    match handler.initialize() {
+        Ok(()) => {
+            if core.transition(RuntimeState::Ready).is_ok() {
+                emit(&mut sequencer, RuntimeEvent::StateChanged {
+                    state: RuntimeState::Ready,
+                });
+            }
+        }
+        Err(message) => {
+            let _ = core.transition(RuntimeState::Error);
+            emit(&mut sequencer, RuntimeEvent::Error {
+                code: RuntimeErrorCode::RuntimeFailure,
+                message,
+            });
+            let _ = handler.shutdown();
+            return;
+        }
+    }
+
+    loop {
+        // Always drain lifecycle controls before accepting another task.
+        match controls_rx.try_recv() {
+            Ok(control) => {
+                let result = core.handle_control(control);
+                match result {
+                    RuntimeMessageResult::StateChanged(RuntimeState::UserTakeover) => {
+                        if let Err(message) = handler.take_over() {
+                            let _ = core.transition(RuntimeState::Error);
+                            emit(&mut sequencer, RuntimeEvent::Error {
+                                code: RuntimeErrorCode::RuntimeFailure,
+                                message,
+                            });
+                            let _ = handler.stop();
+                            break;
+                        }
+                        emit(&mut sequencer, RuntimeEvent::UserTookOver);
+                        emit(&mut sequencer, RuntimeEvent::StateChanged {
+                            state: RuntimeState::UserTakeover,
+                        });
+                    }
+                    RuntimeMessageResult::StateChanged(RuntimeState::Stopped) => {
+                        let stop_result = handler.stop();
+                        if let Err(message) = stop_result {
+                            emit(&mut sequencer, RuntimeEvent::Error {
+                                code: RuntimeErrorCode::RuntimeFailure,
+                                message,
+                            });
+                        }
+                        emit(&mut sequencer, RuntimeEvent::Stopped);
+                        break;
+                    }
+                    RuntimeMessageResult::Shutdown => {
+                        let stop_result = handler.stop();
+                        let shutdown_result = handler.shutdown();
+                        if let Err(message) = stop_result.and(shutdown_result) {
+                            emit(&mut sequencer, RuntimeEvent::Error {
+                                code: RuntimeErrorCode::RuntimeFailure,
+                                message,
+                            });
+                        }
+                        emit(&mut sequencer, RuntimeEvent::Stopped);
+                        return;
+                    }
+                    RuntimeMessageResult::Rejected(code) => emit(&mut sequencer, RuntimeEvent::Error {
+                        code,
+                        message: "control rejected".into(),
+                    }),
+                    _ => {}
+                }
+            }
+            Err(TryRecvError::Disconnected) => {
+                let _ = handler.stop();
+                let _ = handler.shutdown();
+                return;
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+
+        match commands_rx.recv_timeout(Duration::from_millis(10)) {
+            Ok(command) => match core.handle_command(command) {
+                RuntimeMessageResult::Accepted { task_id } => {
+                    if core.transition(RuntimeState::Planning).is_err() {
+                        emit(&mut sequencer, RuntimeEvent::Error {
+                            code: RuntimeErrorCode::InvalidTransition,
+                            message: "cannot enter planning state".into(),
+                        });
+                        continue;
+                    }
+                    emit(&mut sequencer, RuntimeEvent::StateChanged {
+                        state: RuntimeState::Planning,
+                    });
+                    match handler.submit_task(task_id, "") {
+                        Ok(()) => {
+                            emit(&mut sequencer, RuntimeEvent::TaskAccepted { task_id });
+                            let _ = core.transition(RuntimeState::Ready);
+                            emit(&mut sequencer, RuntimeEvent::StateChanged {
+                                state: RuntimeState::Ready,
+                            });
+                        }
+                        Err(message) => {
+                            let _ = core.transition(RuntimeState::Error);
+                            emit(&mut sequencer, RuntimeEvent::Error {
+                                code: RuntimeErrorCode::RuntimeFailure,
+                                message,
+                            });
+                            let _ = handler.stop();
+                            break;
+                        }
+                    }
+                }
+                RuntimeMessageResult::Rejected(code) => emit(&mut sequencer, RuntimeEvent::Error {
+                    code,
+                    message: "task rejected".into(),
+                }),
+                _ => {}
+            },
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                let _ = handler.stop();
+                let _ = handler.shutdown();
+                return;
+            }
+        }
+    }
+
+    let _ = handler.shutdown();
 }
 
 #[cfg(test)]
