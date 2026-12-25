@@ -2,9 +2,10 @@ import asyncio
 import io
 import json
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
-from freefall.audio.voice_worker import run_worker
+from freefall.audio.voice_worker import _configure_utf8_stdio, run_worker
 
 
 class _FakeSTT:
@@ -16,6 +17,24 @@ class _FakeSTT:
 
 
 class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
+
+    def test_stdio_is_configured_for_utf8_ipc(self):
+        calls = []
+
+        class FakeStream:
+            def reconfigure(self, **kwargs):
+                calls.append(kwargs)
+
+        with patch("freefall.audio.voice_worker.sys.stdin", FakeStream()), patch(
+            "freefall.audio.voice_worker.sys.stdout", FakeStream()
+        ):
+            _configure_utf8_stdio()
+
+        self.assertEqual(calls, [
+            {"encoding": "utf-8", "errors": "replace"},
+            {"encoding": "utf-8", "errors": "replace"},
+        ])
+
     async def test_shutdown_does_not_open_microphone(self):
         opened = False
 
