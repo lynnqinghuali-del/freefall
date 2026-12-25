@@ -87,7 +87,7 @@ mod tests {
     fn bounded_reader_discards_oversized_line_and_recovers_next_event() {
         let oversized = vec![b'x'; 64 * 1024 + 1];
         let mut input = oversized;
-        input.extend_from_slice(b"\\n{\\\"version\\\":1,\\\"event\\\":\\\"ready\\\"}\\n");
+        input.extend_from_slice(b"\n{\"version\":1,\"event\":\"ready\"}\n");
         let mut reader = std::io::BufReader::new(std::io::Cursor::new(input));
         let mut line = Vec::new();
         assert_eq!(super::read_bounded_line(&mut reader, &mut line).unwrap(), Some(false));
