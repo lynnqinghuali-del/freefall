@@ -1,7 +1,7 @@
 //! Owns the Freefall Python voice worker process for the Companion UI.
 use serde::Serialize;
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Write},
     process::{Child, ChildStdin, Command, Stdio},
     sync::Mutex,
     thread,
