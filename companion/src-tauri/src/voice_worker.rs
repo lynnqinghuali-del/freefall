@@ -1,7 +1,7 @@
 //! Owns the Freefall Python voice worker process for the Companion UI.
 use serde::Serialize;
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     process::{Child, ChildStdin, Command, Stdio},
     sync::Mutex,
     thread,
@@ -55,7 +55,12 @@ pub fn start_voice_worker(
         let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
         let mut command = Command::new(python);
         command.args(["-u", "-m", "freefall.audio.voice_worker"])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            // The JSONL protocol is UTF-8 regardless of the Windows ANSI code page.
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1");
         #[cfg(windows)]
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
@@ -64,14 +69,27 @@ pub fn start_voice_worker(
         let stdout = child.stdout.take().ok_or_else(|| "无法建立语音进程输出管道".to_string())?;
         let event_app = app.clone();
         thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if line.len() > 64 * 1024 { continue; }
-                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
-                    let _ = event_app.emit("xiaoshen://voice-worker", value);
+            let mut reader = BufReader::new(stdout);
+            let mut bytes = Vec::with_capacity(1024);
+            loop {
+                bytes.clear();
+                match reader.read_until(b'\\n', &mut bytes) {
+                    Ok(0) => break,
+                    Ok(n) if n > 64 * 1024 => continue,
+                    Ok(_) => {
+                        // A malformed/legacy-codepage line must not kill the
+                        // reader thread and silently disconnect later events.
+                        let line = String::from_utf8_lossy(&bytes);
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(line.trim_end()) {
+                            let _ = event_app.emit("xiaoshen://voice-worker", value);
+                        }
+                    }
+                    Err(_) => break,
                 }
             }
-            let _ = event_app.emit("xiaoshen://voice-worker-exit", ());
+            // EOF means the output stream closed, not necessarily that the
+            // child process exited. The authoritative state is Child::try_wait.
+            let _ = event_app.emit("xiaoshen://voice-worker-output-closed", ());
         });
         *stdin_slot = Some(stdin);
         *child_slot = Some(child);
