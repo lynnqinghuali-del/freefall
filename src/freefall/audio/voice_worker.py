@@ -19,6 +19,34 @@ class MicrophoneSourceError(RuntimeError):
     """The microphone source failed while opening or streaming audio."""
 
 
+def _startup_error(exc: Exception) -> tuple[str, str]:
+    """Return a stable, non-sensitive UI category for startup failures."""
+    if str(exc) == "speech_to_text_key_missing":
+        return (
+            "stt_key_missing",
+            "未配置语音识别密钥；请在 Freefall 配置中设置，或选择本地语音模型。",
+        )
+    if isinstance(exc, ModuleNotFoundError):
+        return (
+            "voice_dependency_missing",
+            "语音服务缺少运行依赖，请安装对应的 Freefall 语音组件。",
+        )
+    if isinstance(exc, ValueError):
+        return (
+            "voice_model_config_invalid",
+            "语音模型配置无效，请检查 ASR 模型名称和语言设置。",
+        )
+    if isinstance(exc, TimeoutError):
+        return (
+            "voice_model_timeout",
+            "语音模型初始化超时，请检查模型服务是否可用。",
+        )
+    return (
+        "voice_service_start_failed",
+        "语音服务无法启动，请检查语音模型、依赖和配置。",
+    )
+
+
 async def _microphone_source() -> AsyncIterator[tuple[bytes, int]]:
     """Default source is imported lazily only after an explicit start command."""
     from .sources import mic_chunks
@@ -187,15 +215,12 @@ async def run_worker(
 
             voice_task = asyncio.create_task(listen(), name="xiaoshen-voice-worker")
         except Exception as exc:
+            code, message = _startup_error(exc)
             event(
                 "error",
                 request_id=command.request_id,
-                code=type(exc).__name__ if str(exc) != "speech_to_text_key_missing" else "stt_key_missing",
-                message=(
-                    "未配置语音识别密钥；请在 Freefall 配置中设置，或选择本地语音模型。"
-                    if str(exc) == "speech_to_text_key_missing"
-                    else "语音服务无法启动，请检查语音模型和依赖设置。"
-                ),
+                code=code,
+                message=message,
             )
             event("state", state="error")
 
