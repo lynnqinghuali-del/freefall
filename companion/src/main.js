@@ -43,13 +43,31 @@ app.innerHTML = `
 `;
 
 const status = document.querySelector("#native-status");
+const connection = document.querySelector("#connection-label");
+const statePill = document.querySelector(".state-pill");
+const taskState = document.querySelector(".empty-state strong");
+const taskDetail = document.querySelector(".empty-state p");
+const historyCard = document.querySelector(".quick-card");
+
 try {
-  const result = await invoke("get_companion_status");
-  status.textContent = result.message;
-  document.querySelector("#connection-label").textContent =
-    result.runtimeConnected ? "已连接运行核心" : "尚未连接运行核心";
-  document.querySelector(".state-pill").textContent =
-    result.taskSubmissionEnabled ? "可提交任务" : "安全预览模式";
+  const [appStatus, runtime, history] = await Promise.all([
+    invoke("get_companion_status"),
+    invoke("get_runtime_snapshot"),
+    invoke("get_recent_tasks")
+  ]);
+
+  status.textContent = appStatus.message;
+  connection.textContent = runtime.connected ? "已连接运行核心" : "尚未连接运行核心";
+  statePill.textContent = runtime.connected ? runtime.state : "安全预览模式";
+  taskState.textContent = runtime.currentTaskSummary || "尚未连接 Freefall 执行核心";
+  taskDetail.textContent = runtime.detail;
+
+  historyCard.querySelector("small").textContent =
+    history.available ? `已有 ${history.tasks.length} 条记录` : "历史存储未接入";
 } catch {
-  status.textContent = "浏览器预览模式（未连接 Tauri）";
+  status.textContent = "无法读取桌面服务状态";
+  connection.textContent = "服务通信异常";
+  statePill.textContent = "连接异常";
+  taskState.textContent = "暂时无法读取运行状态";
+  taskDetail.textContent = "请检查应用服务并重新启动。";
 }
