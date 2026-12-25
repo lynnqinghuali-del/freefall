@@ -180,7 +180,16 @@ async def run_worker(
             event("state", state="error")
 
 
+def _configure_utf8_stdio() -> None:
+    """Keep the JSONL IPC contract UTF-8 on Windows pipes and consoles."""
+    for stream in (sys.stdin, sys.stdout):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _configure_utf8_stdio()
     try:
         return asyncio.run(run_worker())
     except KeyboardInterrupt:
