@@ -69,6 +69,7 @@ class CompanionRuntimeWorker:
                 },
                 "task": self._task,
                 "recent_tasks": self._tasks[-20:],
+                "detail": "Runtime Worker 已连接；桌面执行适配器尚未启用。",
             },
         }
 
@@ -134,6 +135,7 @@ class CompanionRuntimeWorker:
                     "execution_enabled": permission.granted,
                     "permission_generation": permission.generation,
                 }
+                self._tasks = self._tasks[-100:]
                 self.events.publish("task.state", task=self._task)
             elif command in {"task_complete", "task_interrupt"}:
                 task_id = value.get("task_id")
