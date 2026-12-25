@@ -133,7 +133,8 @@ def test_stop_execution_cancels_registered_commands_and_releases_all_input():
 
         task = asyncio.create_task(command())
         await asyncio.sleep(0)
-        session = RuntimeSession(executor=Executor(), execution_tasks={task})
+        session = RuntimeSession(executor=Executor())
+        session.track_execution_task(task)
         errors = await session.stop_execution()
 
         assert errors == []
