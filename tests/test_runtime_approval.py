@@ -56,3 +56,32 @@ def test_approval_broker_close_denies_pending_request():
         assert await pending is False
 
     asyncio.run(run())
+
+
+def test_approval_broker_deny_pending_cancels_prompt_but_remains_usable():
+    async def run():
+        events = RuntimeEventBus(SessionClock())
+        received = []
+        events.subscribe(received.append)
+        broker = ApprovalBroker(events, timeout_s=2)
+        command = SimpleNamespace(verb="click", args={})
+        verdict = SimpleNamespace(reason="ordinary action")
+
+        pending = asyncio.create_task(broker.confirm(command, verdict))
+        await asyncio.sleep(0)
+        request = next(event for event in received if event.type == "approval.request")
+
+        assert broker.deny_pending("permission_revoked") == 1
+        assert await pending is False
+        expired = next(event for event in received if event.type == "approval.expired")
+        assert expired.data["request_id"] == request.data["request_id"]
+        assert expired.data["reason"] == "permission_revoked"
+
+        # Broker stays open and can handle a later request in the same session.
+        next_pending = asyncio.create_task(broker.confirm(command, verdict))
+        await asyncio.sleep(0)
+        next_request = [event for event in received if event.type == "approval.request"][-1]
+        assert broker.resolve(next_request.data["request_id"], True)
+        assert await next_pending is True
+
+    asyncio.run(run())
