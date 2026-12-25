@@ -6,7 +6,7 @@
 
 - 简体中文桌面界面。
 - Tauri v2 最小窗口 capability（仅 `core:default`，不授予屏幕采集或输入控制权限）。
-- Tauri Rust command IPC（`health_check`）往返验证。
+- Tauri Rust command IPC（`get_companion_status`、`get_runtime_snapshot`、`get_recent_tasks`）只读接口验证。
 - 无真实任务提交、无屏幕/音频采集、无鼠标键盘注入。
 - 浏览器预览模式可以显示静态界面，但不能证明 Tauri IPC 工作。
 
@@ -25,11 +25,11 @@ npm run tauri -- dev
 验证点：
 
 1. 出现“小深 Companion”独立桌面窗口。
-2. 页面底部显示“安全原型已启动；尚未连接 Runtime、Brain 或 Windows 执行后端。”；连接状态显示“尚未连接运行核心”，任务区显示“安全预览模式”。
+2. 页面底部显示尚未连接 Runtime 的说明；工作状态显示 Runtime 未接入；任务历史显示历史存储未接入。
 3. 关闭窗口后进程正常退出。
 4. 不应出现 Freefall Brain、屏幕共享提示或任何键鼠动作。
 
-前端构建检查：
+当前三个 Rust 命令只返回明确的未接入状态；Runtime 和历史存储尚未连接，不会伪造在线状态或历史记录。\n\n前端构建检查：
 
 ```powershell
 npm run build
