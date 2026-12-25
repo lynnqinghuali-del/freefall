@@ -10,7 +10,10 @@ from typing import Any
 
 PROTOCOL_VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
-COMMANDS = {"approval_response", "set_permission_mode", "shutdown"}
+COMMANDS = {
+    "approval_response", "set_permission_mode", "revoke_permissions",
+    "task_start", "task_complete", "task_interrupt", "snapshot", "shutdown",
+}
 
 
 class CompanionProtocolError(ValueError):
@@ -24,6 +27,8 @@ class CompanionCommand:
     approved: bool | None = None
     mode: str | None = None
     scope: str | None = None
+    task_id: str | None = None
+    title: str | None = None
 
     @classmethod
     def parse(cls, raw: str | bytes) -> "CompanionCommand":
@@ -54,6 +59,21 @@ class CompanionCommand:
             if set(value) != {"version", "command", "mode", "scope"}:
                 raise CompanionProtocolError("unknown_field")
             return cls(command=command, mode=mode, scope=scope)
+        if command == "revoke_permissions" or command == "snapshot":
+            if set(value) != {"version", "command"}:
+                raise CompanionProtocolError("unknown_field")
+            return cls(command=command)
+        if command in {"task_start", "task_complete", "task_interrupt"}:
+            task_id = value.get("task_id")
+            expected = {"version", "command", "task_id", "title"} if command == "task_start" else {"version", "command", "task_id"}
+            if set(value) != expected:
+                raise CompanionProtocolError("unknown_field")
+            if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
+                raise CompanionProtocolError("invalid_task_id")
+            title = value.get("title")
+            if command == "task_start" and (not isinstance(title, str) or not title.strip() or len(title) > 512):
+                raise CompanionProtocolError("invalid_task_title")
+            return cls(command=command, task_id=task_id, title=title)
         request_id, approved = value.get("request_id"), value.get("approved")
         if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
             raise CompanionProtocolError("invalid_request_id")
@@ -65,7 +85,12 @@ class CompanionCommand:
 
 
 def encode_event(event: str, *, sequence: int, data: dict[str, Any]) -> str:
-    if not isinstance(event, str) or event not in {"session.closing", "session.closed", "brain.log", "approval.request", "approval.expired", "permission.changed"}:
+    if not isinstance(event, str) or event not in {
+        "session.closing", "session.closed", "brain.log", "approval.request",
+        "approval.expired", "permission.changed", "runtime.ready", "runtime.snapshot",
+        "runtime.closed", "runtime.error", "runtime.stop_requested", "task.state",
+        "approval.resolved",
+    }:
         raise CompanionProtocolError("invalid_event")
     if type(sequence) is not int or sequence < 1:
         raise CompanionProtocolError("invalid_sequence")
