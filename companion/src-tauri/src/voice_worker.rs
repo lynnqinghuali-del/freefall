@@ -45,6 +45,24 @@ fn log_voice_worker(message: &str) {
     }
 }
 
+fn voice_worker_stderr() -> Stdio {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let directory = root.join("XiaoShen").join("logs");
+    if create_dir_all(&directory).is_err() {
+        return Stdio::null();
+    }
+    match OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(directory.join("voice-worker.log"))
+    {
+        Ok(file) => Stdio::from(file),
+        Err(_) => Stdio::null(),
+    }
+}
+
 /// Read one JSONL event without buffering beyond the protocol size limit.
 /// Oversized lines are drained and discarded so the next event can be read.
 fn read_bounded_line<R: std::io::BufRead>(
@@ -210,6 +228,19 @@ pub fn start_voice_worker(
     stt: Option<String>,
     language: Option<String>,
 ) -> Result<VoiceWorkerStatus, String> {
+    // Validate all user/config input before spawning a child, so a bad
+    // model or language cannot leave an idle worker behind.
+    let stt = stt.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+        std::env::var("FREEFALL_STT").unwrap_or_else(|_| "parakeet:v3".into())
+    });
+    if stt.len() > 256 || stt.contains('\n') || stt.contains('\r') {
+        return Err("语音模型配置无效".into());
+    }
+    let language = language.unwrap_or_else(|| "zh".into());
+    if language.len() > 16 || language.contains('\n') || language.contains('\r') {
+        return Err("语音语言配置无效".into());
+    }
+
     let mut child_slot = state
         .child
         .lock()
@@ -242,7 +273,7 @@ pub fn start_voice_worker(
             .args(["-u", "-m", "freefall.audio.voice_worker"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(voice_worker_stderr())
             // The JSONL protocol is UTF-8 regardless of the Windows ANSI code page.
             .env("PYTHONIOENCODING", "utf-8")
             .env("PYTHONUTF8", "1");
@@ -305,16 +336,6 @@ pub fn start_voice_worker(
         *child_slot = Some(child);
     }
 
-    let stt = stt.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        std::env::var("FREEFALL_STT").unwrap_or_else(|_| "parakeet:v3".into())
-    });
-    if stt.len() > 256 || stt.contains('\n') || stt.contains('\r') {
-        return Err("语音模型配置无效".into());
-    }
-    let language = language.unwrap_or_else(|| "zh".into());
-    if language.len() > 16 || language.contains('\n') || language.contains('\r') {
-        return Err("语音语言配置无效".into());
-    }
     let worker_pid = child_slot.as_ref().map(Child::id);
     log_voice_worker(&format!(
         "start requested reused_worker={reused_worker} pid={worker_pid:?}"
