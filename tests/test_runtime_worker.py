@@ -113,3 +113,20 @@ def test_active_task_permission_metadata_tracks_session_mode_changes():
         assert task["execution_enabled"] is True
         assert task["permission_generation"] == worker.permissions.snapshot().generation
         worker.close()
+
+
+def test_switching_back_to_preview_interrupts_current_task():
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = CompanionRuntimeWorker()
+        worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
+        worker.handle(command("task_start", task_id="task-1", title="操作中"))
+        worker.handle(command("set_permission_mode", mode="preview", scope="session"))
+        data = worker.snapshot()["data"]
+        assert data["permission"]["mode"] == "preview"
+        assert data["task"] is None
+        assert data["recent_tasks"][-1]["state"] == "interrupted"
+        assert data["recent_tasks"][-1]["interrupt_reason"] == "permission_preview"
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        assert any(item.get("event") == "runtime.stop_requested" for item in events)
+        worker.close()
