@@ -83,6 +83,18 @@ mod tests {
         let line = vec![b'a'; 64 * 1024 + 1];
         assert!(decode_worker_event(&line).is_none());
     }
+    #[test]
+    fn bounded_reader_discards_oversized_line_and_recovers_next_event() {
+        let oversized = vec![b'x'; 64 * 1024 + 1];
+        let mut input = oversized;
+        input.extend_from_slice(b"\\n{\\\"version\\\":1,\\\"event\\\":\\\"ready\\\"}\\n");
+        let mut reader = std::io::BufReader::new(std::io::Cursor::new(input));
+        let mut line = Vec::new();
+        assert_eq!(super::read_bounded_line(&mut reader, &mut line).unwrap(), Some(false));
+        assert_eq!(super::read_bounded_line(&mut reader, &mut line).unwrap(), Some(true));
+        let event = decode_worker_event(&line).expect("following valid event should be read");
+        assert_eq!(event["event"], "ready");
+    }
 }
 
 fn write_command(stdin: &mut ChildStdin, value: serde_json::Value) -> Result<(), String> {
