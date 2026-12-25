@@ -1024,61 +1024,66 @@ async def _run_async(args, cfg: Config) -> int:
             f", <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated",
         )
     )
-    capture.start()
+    try:
+        capture.start()
 
-    tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
-    session.tasks = tasks
-    from .act.ax import element_chain
-    from .act.focus import make_front_app
-    from .runtime.brain import build_brain_factory
+        tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+        session.tasks = tasks
+        from .act.ax import element_chain
+        from .act.focus import make_front_app
+        from .runtime.brain import build_brain_factory
 
-    new_brain = build_brain_factory(
-        cfg=cfg,
-        live=live,
-        provider=provider,
-        decider=decider,
-        ring=ring,
-        executor=executor,
-        clock=clock,
-        telemetry=tele,
-        tasks=tasks,
-        killswitch=killswitch,
-        printer=out,
-        confirm=terminal_confirm,
-        cursor=cursor_position,
-        ax_chain=None if sys.platform == "win32" else element_chain,
-        front_app=make_front_app() if live else None,
-        confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
-        show_events=not args.quiet,
-    )
+        new_brain = build_brain_factory(
+            cfg=cfg,
+            live=live,
+            provider=provider,
+            decider=decider,
+            ring=ring,
+            executor=executor,
+            clock=clock,
+            telemetry=tele,
+            tasks=tasks,
+            killswitch=killswitch,
+            printer=out,
+            confirm=terminal_confirm,
+            cursor=cursor_position,
+            ax_chain=None if sys.platform == "win32" else element_chain,
+            front_app=make_front_app() if live else None,
+            confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
+            show_events=not args.quiet,
+        )
 
-    brain = new_brain()
-    current = _Current(brain)  # the input monitor reaches the task running now
+        brain = new_brain()
+        current = _Current(brain)  # the input monitor reaches the task running now
 
-    monitor = None
-    if not args.no_tap:
-        from .act.interrupt import UserInputMonitor
+        monitor = None
+        if not args.no_tap:
+            from .act.interrupt import UserInputMonitor
 
-        loop = asyncio.get_running_loop()
-        on_user_input = watch_user_input(current, executor, loop)
-        monitor = UserInputMonitor(
-            killswitch,
-            on_user_input=on_user_input if live else None,
-            on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
-        ).start()
-        session.monitor = monitor
-        brain.user_idle = monitor.idle_for
-        if monitor.error:
-            out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
-            if live:
-                out("refusing --live without the input monitor")
-                await session.close()
-                return 2
-        else:
-            out(
-                "input tap on: Esc twice within 1 s stops everything"
-                + ("; your input pauses the agent" if live else "")
-            )
+            loop = asyncio.get_running_loop()
+            on_user_input = watch_user_input(current, executor, loop)
+            monitor = UserInputMonitor(
+                killswitch,
+                on_user_input=on_user_input if live else None,
+                on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
+            ).start()
+            session.monitor = monitor
+            brain.user_idle = monitor.idle_for
+            if monitor.error:
+                out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
+                if live:
+                    out("refusing --live without the input monitor")
+                    await session.close()
+                    return 2
+            else:
+                out(
+                    "input tap on: Esc twice within 1 s stops everything"
+                    + ("; your input pauses the agent" if live else "")
+                )
+
+    except BaseException:
+        await session.close()
+        raise
 
     texts = _task_texts(args)
     task_text = texts[0] if len(texts) == 1 else "\n".join(texts)
