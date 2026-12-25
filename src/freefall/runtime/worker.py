@@ -38,7 +38,7 @@ class CompanionRuntimeWorker:
         if len(line.encode("utf-8")) > 64 * 1024:
             return
         with self._write_lock:
-            sys.stdout.write(line + "\\n")
+            sys.stdout.write(line + "\n")
             sys.stdout.flush()
 
     def _forward_event(self, event) -> None:
