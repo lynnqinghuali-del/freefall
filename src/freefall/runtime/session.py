@@ -79,6 +79,9 @@ class RuntimeSession:
                         pass
             self.voice_task = None
 
+        if self.permissions is not None:
+            await attempt("permission revoke", self.permissions.revoke)
+            self.permissions = None
         if self.approvals is not None:
             await attempt("approval broker", self.approvals.close)
             self.approvals = None
