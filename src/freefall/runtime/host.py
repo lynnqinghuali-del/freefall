@@ -168,11 +168,13 @@ class HostRuntime:
     events: RuntimeEventBus
     printer: HostPrinter
     approvals: ApprovalBroker
+    permissions: Any
 
     def attach(self, session) -> None:
         """Transfer lifecycle ownership to a RuntimeSession."""
         session.events = self.events
         session.approvals = self.approvals
+        session.permissions = self.permissions
 
 
 def build_host_runtime(
@@ -180,10 +182,14 @@ def build_host_runtime(
     *,
     fallback: Callable[[str], None] | None = None,
     approval_timeout_s: float = 90.0,
+    permission_mode: str = "preview",
 ) -> HostRuntime:
+    from .permissions import PermissionManager
+
     events = RuntimeEventBus(clock)
     return HostRuntime(
         events=events,
         printer=HostPrinter(events, fallback),
         approvals=ApprovalBroker(events, approval_timeout_s),
+        permissions=PermissionManager(mode=permission_mode),
     )
