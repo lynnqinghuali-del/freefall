@@ -38,7 +38,8 @@ pub fn start_voice_worker(
 ) -> Result<VoiceWorkerStatus, String> {
     let mut child_slot = state.child.lock().map_err(|_| "语音进程锁异常".to_string())?;
     let mut stdin_slot = state.stdin.lock().map_err(|_| "语音输入锁异常".to_string())?;
-    // Reap a worker that exited between UI polls before deciding it is still running.
+
+    // Reap a worker that exited between UI polls.
     let exited = match child_slot.as_mut() {
         Some(process) => process.try_wait().map_err(|e| format!("检查语音进程状态失败：{e}"))?.is_some(),
         None => false,
@@ -47,52 +48,53 @@ pub fn start_voice_worker(
         child_slot.take();
         stdin_slot.take();
     }
-    if child_slot.is_some() {
-        return Ok(VoiceWorkerStatus { running: true, detail: "语音工作进程已运行".into() });
-    }
 
-    let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
-    let mut command = Command::new(python);
-    command.args(["-u", "-m", "freefall.audio.voice_worker"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)]
-    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    // Reuse a healthy worker after a model/device error; do not mistake a
+    // live stdio process for an actively listening microphone.
+    if child_slot.is_none() {
+        let python = std::env::var("FREEFALL_PYTHON").unwrap_or_else(|_| "python".into());
+        let mut command = Command::new(python);
+        command.args(["-u", "-m", "freefall.audio.voice_worker"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-    let mut child = command.spawn().map_err(|e| format!("启动 Freefall 语音进程失败：{e}"))?;
-    let stdin = child.stdin.take().ok_or_else(|| "无法建立语音进程输入管道".to_string())?;
-    let stdout = child.stdout.take().ok_or_else(|| "无法建立语音进程输出管道".to_string())?;
-    let event_app = app.clone();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if line.len() > 64 * 1024 { continue; }
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
-                let _ = event_app.emit("xiaoshen://voice-worker", value);
+        let mut child = command.spawn().map_err(|e| format!("启动 Freefall 语音进程失败：{e}"))?;
+        let stdin = child.stdin.take().ok_or_else(|| "无法建立语音进程输入管道".to_string())?;
+        let stdout = child.stdout.take().ok_or_else(|| "无法建立语音进程输出管道".to_string())?;
+        let event_app = app.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if line.len() > 64 * 1024 { continue; }
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
+                    let _ = event_app.emit("xiaoshen://voice-worker", value);
+                }
             }
-        }
-        let _ = event_app.emit("xiaoshen://voice-worker-exit", ());
-    });
-    *stdin_slot = Some(stdin);
-    *child_slot = Some(child);
+            let _ = event_app.emit("xiaoshen://voice-worker-exit", ());
+        });
+        *stdin_slot = Some(stdin);
+        *child_slot = Some(child);
+    }
 
     let stt = stt.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
         std::env::var("FREEFALL_STT").unwrap_or_else(|_| "parakeet:v3".into())
     });
     if stt.len() > 256 || stt.contains('\n') || stt.contains('\r') {
-        let _ = stop_locked(&mut child_slot, &mut stdin_slot);
         return Err("语音模型配置无效".into());
     }
     let language = language.unwrap_or_else(|| "zh".into());
+    if language.len() > 16 || language.contains('\n') || language.contains('\r') {
+        return Err("语音语言配置无效".into());
+    }
+    let request_id = format!("companion-start-{}", std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
     let command = serde_json::json!({
-        "version": 1, "request_id": "companion-start", "command": "start",
+        "version": 1, "request_id": request_id, "command": "start",
         "stt": stt, "language": language
     });
-    if let Some(stdin) = stdin_slot.as_mut() {
-        if let Err(error) = write_command(stdin, command) {
-            let _ = stop_locked(&mut child_slot, &mut stdin_slot);
-            return Err(error);
-        }
-    }
+    let input = stdin_slot.as_mut().ok_or_else(|| "语音进程输入管道不可用".to_string())?;
+    write_command(input, command)?;
     Ok(VoiceWorkerStatus { running: true, detail: "语音工作进程已启动，正在初始化语音服务".into() })
 }
 
