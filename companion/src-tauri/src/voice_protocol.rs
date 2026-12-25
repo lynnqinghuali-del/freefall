@@ -38,7 +38,11 @@ pub enum WorkerEvent {
         #[serde(rename = "final")]
         final_result: bool,
     },
-    Error { request_id: Option<String>, code: String, message: String },
+    Error {
+        request_id: Option<String>,
+        code: String,
+        message: String,
+    },
     Stopped { request_id: Option<String> },
 }
 
@@ -79,7 +83,10 @@ mod tests {
         let request = WorkerRequest {
             version: PROTOCOL_VERSION,
             request_id: "r-1".into(),
-            command: WorkerCommand::Start { stt: "fake:你好小深".into(), language: "zh".into() },
+            command: WorkerCommand::Start {
+                stt: "fake:你好小深".into(),
+                language: "zh".into(),
+            },
         };
         request.validate().unwrap();
         let json = serde_json::to_string(&request).unwrap();
@@ -118,7 +125,10 @@ mod tests {
         request.request_id.clear();
         assert_eq!(request.validate(), Err(ProtocolError::InvalidRequestId));
         request.request_id = "r".into();
-        request.command = WorkerCommand::Start { stt: "fake:ok".into(), language: "".into() };
+        request.command = WorkerCommand::Start {
+            stt: "fake:ok".into(),
+            language: "".into(),
+        };
         assert_eq!(request.validate(), Err(ProtocolError::InvalidLanguage));
     }
 }
