@@ -53,10 +53,13 @@ def test_worker_revoke_returns_to_preview_and_emits_stop_signal():
     with redirect_stdout(output):
         worker = CompanionRuntimeWorker()
         worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
+        worker.handle(command("task_start", task_id="task-revoked", title="正在执行"))
         assert worker.handle(command("revoke_permissions"))
         data = worker.snapshot()["data"]
         assert data["permission"]["mode"] == "preview"
         assert data["permission"]["granted"] is False
+        assert data["task"] is None
+        assert data["recent_tasks"][-1]["state"] == "interrupted"
         events = [json.loads(line) for line in output.getvalue().splitlines()]
         assert any(item.get("event") == "runtime.stop_requested" for item in events)
         worker.close()
