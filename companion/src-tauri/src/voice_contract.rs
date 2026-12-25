@@ -45,7 +45,10 @@ pub enum TransitionError {
     InvalidTransition,
 }
 
-pub fn transition(state: VoiceState, command: &VoiceCommand) -> Result<VoiceState, TransitionError> {
+pub fn transition(
+    state: VoiceState,
+    command: &VoiceCommand,
+) -> Result<VoiceState, TransitionError> {
     use VoiceCommand::*;
     use VoiceState::*;
     let next = match (state, command) {
@@ -74,29 +77,76 @@ mod tests {
 
     #[test]
     fn microphone_requires_explicit_enable_and_permission() {
-        assert_eq!(transition(VoiceState::Disabled, &VoiceCommand::Enable), Ok(VoiceState::RequestingPermission));
-        assert_eq!(transition(VoiceState::RequestingPermission, &VoiceCommand::PermissionGranted), Ok(VoiceState::Starting));
-        assert_eq!(transition(VoiceState::RequestingPermission, &VoiceCommand::PermissionDenied), Ok(VoiceState::Disabled));
-        assert_eq!(transition(VoiceState::Disabled, &VoiceCommand::Started), Err(TransitionError::InvalidTransition));
+        assert_eq!(
+            transition(VoiceState::Disabled, &VoiceCommand::Enable),
+            Ok(VoiceState::RequestingPermission)
+        );
+        assert_eq!(
+            transition(
+                VoiceState::RequestingPermission,
+                &VoiceCommand::PermissionGranted
+            ),
+            Ok(VoiceState::Starting)
+        );
+        assert_eq!(
+            transition(
+                VoiceState::RequestingPermission,
+                &VoiceCommand::PermissionDenied
+            ),
+            Ok(VoiceState::Disabled)
+        );
+        assert_eq!(
+            transition(VoiceState::Disabled, &VoiceCommand::Started),
+            Err(TransitionError::InvalidTransition)
+        );
     }
 
     #[test]
     fn listening_and_transcription_can_be_stopped() {
-        assert_eq!(transition(VoiceState::Listening, &VoiceCommand::SpeechDetected), Ok(VoiceState::Transcribing));
-        assert_eq!(transition(VoiceState::Transcribing, &VoiceCommand::Stop), Ok(VoiceState::Stopping));
-        assert_eq!(transition(VoiceState::Stopping, &VoiceCommand::Stopped), Ok(VoiceState::Disabled));
+        assert_eq!(
+            transition(VoiceState::Listening, &VoiceCommand::SpeechDetected),
+            Ok(VoiceState::Transcribing)
+        );
+        assert_eq!(
+            transition(VoiceState::Transcribing, &VoiceCommand::Stop),
+            Ok(VoiceState::Stopping)
+        );
+        assert_eq!(
+            transition(VoiceState::Stopping, &VoiceCommand::Stopped),
+            Ok(VoiceState::Disabled)
+        );
     }
 
     #[test]
     fn worker_failure_and_disconnect_fail_closed() {
-        assert_eq!(transition(VoiceState::Listening, &VoiceCommand::WorkerDisconnected), Ok(VoiceState::Unavailable));
-        assert_eq!(transition(VoiceState::Unavailable, &VoiceCommand::Enable), Ok(VoiceState::RequestingPermission));
-        assert_eq!(transition(VoiceState::Starting, &VoiceCommand::Failed { code: "device_error".into(), message: "device unavailable".into() }), Ok(VoiceState::Error));
+        assert_eq!(
+            transition(VoiceState::Listening, &VoiceCommand::WorkerDisconnected),
+            Ok(VoiceState::Unavailable)
+        );
+        assert_eq!(
+            transition(VoiceState::Unavailable, &VoiceCommand::Enable),
+            Ok(VoiceState::RequestingPermission)
+        );
+        assert_eq!(
+            transition(
+                VoiceState::Starting,
+                &VoiceCommand::Failed {
+                    code: "device_error".into(),
+                    message: "device unavailable".into(),
+                }
+            ),
+            Ok(VoiceState::Error)
+        );
     }
 
     #[test]
     fn transcript_event_does_not_start_desktop_execution() {
-        let next = transition(VoiceState::Transcribing, &VoiceCommand::TranscriptReady { text: "打开记事本".into() });
+        let next = transition(
+            VoiceState::Transcribing,
+            &VoiceCommand::TranscriptReady {
+                text: "打开记事本".into(),
+            },
+        );
         assert_eq!(next, Ok(VoiceState::Listening));
     }
 }
