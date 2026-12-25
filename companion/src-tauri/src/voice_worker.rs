@@ -7,6 +7,8 @@ use std::{
     thread,
 };
 use tauri::{AppHandle, Emitter, State};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 #[derive(Default)]
 pub struct VoiceWorkerState {
@@ -113,5 +115,17 @@ pub fn get_voice_worker_status(state: State<'_, VoiceWorkerState>) -> VoiceWorke
     VoiceWorkerStatus {
         running,
         detail: if running { "语音工作进程已启动".into() } else { "语音工作进程未启动".into() },
+    }
+}
+
+impl Drop for VoiceWorkerState {
+    fn drop(&mut self) {
+        if let Ok(stdin) = self.stdin.get_mut() { stdin.take(); }
+        if let Ok(child) = self.child.get_mut() {
+            if let Some(mut process) = child.take() {
+                let _ = process.kill();
+                let _ = process.wait();
+            }
+        }
     }
 }
