@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
+
+if TYPE_CHECKING:
+    from ..brain import Brain
 
 from ..config import Config
 
@@ -26,7 +29,7 @@ def build_brain_factory(
     front_app=None,
     confirmations: bool = True,
     show_events: bool = True,
-) -> Callable[[], object]:
+) -> Callable[[], "Brain"]:
     """Return a per-task Brain factory with a fresh safety gate per Brain.
 
     Host-specific behavior (confirmation UI, printing, cursor and optional
