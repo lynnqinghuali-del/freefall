@@ -5,6 +5,7 @@
 ## 原型范围
 
 - 简体中文桌面界面。
+- Tauri v2 最小窗口 capability（仅 `core:default`，不授予屏幕采集或输入控制权限）。
 - Tauri Rust command IPC（`health_check`）往返验证。
 - 无真实任务提交、无屏幕/音频采集、无鼠标键盘注入。
 - 浏览器预览模式可以显示静态界面，但不能证明 Tauri IPC 工作。
