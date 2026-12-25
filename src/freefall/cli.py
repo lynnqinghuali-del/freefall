@@ -1050,40 +1050,28 @@ async def _run_async(args, cfg: Config) -> int:
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
     from .act.focus import make_front_app
+    from .companion.session_factory import build_brain_factory
 
-    def new_brain() -> Brain:
-        # One brain and one safety gate per task of a task list, as the app
-        # session does: what one task was allowed never counts for the next,
-        # and each task is checked exactly as a single task is. What it sent
-        # does count (carry_sends in run_one below).
-        return Brain(
-            provider=provider,
-            decider=decider,
-            ring=ring,
-            executor=executor,
-            gate=new_gate(),
-            clock=clock,
-            telemetry=tele,
-            tasks=tasks,
-            killswitch=killswitch,
-            printer=out,
-            cursor=cursor_position,
-            ax_chain=None if sys.platform == "win32" else element_chain,
-            # Keyboard lines after a terminal confirmation go back to the target
-            # app first (issue #236). Live only: dry-run never asks.
-            front_app=make_front_app() if live else None,
-            config=BrainConfig(
-                max_turns=cfg.turns_for("drive" if live else "dry-run"),
-                max_seconds=cfg.max_seconds,
-                max_tokens=cfg.max_tokens,
-                frames_per_turn=cfg.frames_per_turn,
-                app_response_timeout_s=cfg.app_response_timeout_s,
-                coordinate_space=cfg.coordinate_space,
-                language=cfg.stt_language,
-                dry_run=not live,
-                show_events=not args.quiet,
-            ),
-        )
+    new_brain = build_brain_factory(
+        brain_type=Brain,
+        brain_config_type=BrainConfig,
+        provider=provider,
+        decider=decider,
+        ring=ring,
+        executor=executor,
+        gate_factory=new_gate,
+        clock=clock,
+        telemetry=tele,
+        tasks=tasks,
+        killswitch=killswitch,
+        printer=out,
+        cursor=cursor_position,
+        ax_chain=None if sys.platform == "win32" else element_chain,
+        front_app_factory=make_front_app,
+        cfg=cfg,
+        live=live,
+        quiet=args.quiet,
+    )
 
     brain = new_brain()
     current = _Current(brain)  # the input monitor reaches the task running now
