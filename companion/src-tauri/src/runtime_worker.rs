@@ -104,10 +104,18 @@ pub fn start_runtime_worker(
                         if let Ok(text) = std::str::from_utf8(&line) {
                             if let Ok(value) = serde_json::from_str::<Value>(text.trim()) {
                                 if value.get("version").and_then(Value::as_u64) == Some(1) {
-                                    if value.get("event").and_then(Value::as_str) == Some("approval.request") {
-                                        if let Some(data) = value.get("data") {
-                                            let _ = event_app.emit("xiaoshen://approval-request", data);
+                                    match value.get("event").and_then(Value::as_str) {
+                                        Some("approval.request") => {
+                                            if let Some(data) = value.get("data") {
+                                                let _ = event_app.emit("xiaoshen://approval-request", data);
+                                            }
                                         }
+                                        Some("approval.expired") => {
+                                            if let Some(data) = value.get("data") {
+                                                let _ = event_app.emit("xiaoshen://approval-expired", data);
+                                            }
+                                        }
+                                        _ => {}
                                     }
                                     let _ = event_app.emit("xiaoshen://runtime-worker", value);
                                 }
