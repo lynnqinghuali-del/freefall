@@ -89,7 +89,7 @@ npm.cmd run tauri -- dev
 The desktop shell starts the Python worker with:
 
 ```powershell
-$env:FREEFALL_PYTHON = "C:\\path\\to\\python.exe"
+$env:FREEFALL_PYTHON = "C:\path\to\python.exe"
 ```
 
 The worker is launched as `python -u -m freefall.runtime.worker` and communicates with Rust over bounded UTF-8 JSONL on stdin/stdout. Install the Freefall package in that interpreter first (for development, `pip install -e ".[dev]"`).
