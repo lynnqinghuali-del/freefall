@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -36,12 +37,12 @@ class RuntimeSession:
         self._closed = True
         errors: list[str] = []
 
-        async def attempt(label: str, action: Callable[[], Any] | None, *, await_result: bool = False) -> None:
+        async def attempt(label: str, action: Callable[[], Any] | None) -> None:
             if action is None:
                 return
             try:
                 result = action()
-                if await_result or asyncio.iscoroutine(result):
+                if inspect.isawaitable(result):
                     await result
             except Exception as exc:  # cleanup must continue after a failed resource
                 message = f"{label}: {exc}"
@@ -64,7 +65,10 @@ class RuntimeSession:
                 message = f"voice task: {exc}"
                 errors.append(message)
                 if self.on_close_error:
-                    self.on_close_error(message)
+                    try:
+                        self.on_close_error(message)
+                    except Exception:
+                        pass
             self.voice_task = None
 
         await attempt("input monitor", self.monitor.stop if self.monitor is not None else None)
@@ -72,7 +76,7 @@ class RuntimeSession:
         await attempt("capture", self.capture.close if self.capture is not None else None)
         self.capture = None
         await attempt("release input", self.executor.release_all if self.executor is not None else None)
-        await attempt("HTTP clients", self.close_http, await_result=True)
+        await attempt("HTTP clients", self.close_http)
         await attempt("task store", self.tasks.close if self.tasks is not None else None)
         self.tasks = None
         await attempt("telemetry", self.telemetry.close if self.telemetry is not None else None)
