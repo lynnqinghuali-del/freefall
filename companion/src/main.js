@@ -116,7 +116,7 @@ async function answerApproval(approved) {
 
 document.querySelector("#approval-deny").addEventListener("click", () => answerApproval(false));
 document.querySelector("#approval-allow").addEventListener("click", () => answerApproval(true));
-listen("xiaoshen://approval-request", (event) => {
+const approvalListenerReady = listen("xiaoshen://approval-request", (event) => {
   const request = event.payload || {};
   if (!request.request_id || !request.verb) return;
   // If a second request arrives while a dialog is open, deny the old one.
@@ -142,7 +142,7 @@ const taskState = document.querySelector(".empty-state strong");
 const taskDetail = document.querySelector(".empty-state p");
 const historyCard = document.querySelector(".quick-card");
 
-listen("xiaoshen://runtime-worker", (event) => {
+const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) => {
   const message = event.payload || {};
   const data = message.data || {};
   if (message.event === "runtime.ready" || message.event === "runtime.snapshot") {
@@ -173,7 +173,7 @@ listen("xiaoshen://runtime-worker", (event) => {
   }
 }).catch(() => {});
 
-listen("xiaoshen://runtime-worker-closed", () => {
+const runtimeWorkerClosedListenerReady = listen("xiaoshen://runtime-worker-closed", () => {
   connection.textContent = "Runtime Worker 已断开";
   statePill.textContent = "安全预览模式";
   permissionMode.value = "preview";
@@ -217,6 +217,11 @@ permissionMode.addEventListener("change", async () => {
 
 async function loadPermissionSetting() {
   try {
+    await Promise.all([
+      approvalListenerReady,
+      runtimeWorkerListenerReady,
+      runtimeWorkerClosedListenerReady,
+    ]);
     const setting = await invoke("get_permission_mode");
     renderPermissionSetting(setting);
     const worker = await invoke("start_runtime_worker", { permissionMode: setting.mode });
