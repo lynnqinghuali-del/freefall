@@ -561,7 +561,7 @@ mod tests {
         let mut saw_ready = false;
         for _ in 0..4 {
             if let Ok(event) = event_rx.recv_timeout(std::time::Duration::from_secs(1)) {
-                if event.event == RuntimeEvent::StateChanged { state: RuntimeState::Ready } {
+                if event.event == (RuntimeEvent::StateChanged { state: RuntimeState::Ready }) {
                     saw_ready = true;
                     break;
                 }
