@@ -1,6 +1,9 @@
 //! Typed desktop approval request/response bridge for Companion.
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::{mpsc, Mutex}};
+use std::{
+    collections::HashMap,
+    sync::{mpsc, Mutex},
+};
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -15,10 +18,14 @@ pub struct ApprovalRequest {
 
 impl ApprovalRequest {
     fn validate(&self) -> Result<(), String> {
-        if self.request_id.is_empty() || self.request_id.len() > 128
-            || self.verb.is_empty() || self.verb.len() > 32
-            || self.summary.len() > 512 || self.reason.len() > 1024
-            || self.expires_in_s == 0 || self.expires_in_s > 3600
+        if self.request_id.is_empty()
+            || self.request_id.len() > 128
+            || self.verb.is_empty()
+            || self.verb.len() > 32
+            || self.summary.len() > 512
+            || self.reason.len() > 1024
+            || self.expires_in_s == 0
+            || self.expires_in_s > 3600
         {
             return Err("invalid_approval_request".into());
         }
@@ -48,7 +55,10 @@ pub fn publish_approval_request(
     request.validate()?;
     let (tx, rx) = mpsc::channel();
     {
-        let mut pending = state.pending.lock().map_err(|_| "approval_state_poisoned")?;
+        let mut pending = state
+            .pending
+            .lock()
+            .map_err(|_| "approval_state_poisoned")?;
         if pending.contains_key(&request.request_id) {
             return Err("duplicate_approval_request".into());
         }
@@ -72,7 +82,9 @@ pub fn resolve_approval(
     if response.request_id.is_empty() || response.request_id.len() > 128 {
         return Err("invalid_approval_request_id".into());
     }
-    let sender = state.pending.lock()
+    let sender = state
+        .pending
+        .lock()
         .map_err(|_| "approval_state_poisoned")?
         .remove(&response.request_id);
     match sender {
@@ -81,7 +93,9 @@ pub fn resolve_approval(
             Ok(true)
         }
         None => crate::runtime_worker::respond_runtime_approval(
-            runtime, response.request_id, response.approved
+            runtime,
+            response.request_id,
+            response.approved,
         ), // route Python Runtime approvals; stale ids still fail closed
     }
 }
@@ -94,15 +108,24 @@ mod tests {
     fn response_shape_is_typed_and_stale_ids_are_not_resolved() {
         let state = ApprovalState::default();
         let (tx, rx) = mpsc::channel();
-        state.pending.lock().unwrap().insert("request-1".into(), tx);
+        state
+            .pending
+            .lock()
+            .unwrap()
+            .insert("request-1".into(), tx);
 
         let response = ApprovalResponse {
             request_id: "request-1".into(),
             approved: false,
         };
-        let sender = state.pending.lock().unwrap().remove(&response.request_id).unwrap();
+        let sender = state
+            .pending
+            .lock()
+            .unwrap()
+            .remove(&response.request_id)
+            .unwrap();
         sender.send(response.approved).unwrap();
-        assert_eq!(rx.recv().unwrap(), false);
+        assert!(!rx.recv().unwrap());
         assert!(state.pending.lock().unwrap().get("request-1").is_none());
     }
 
@@ -115,6 +138,9 @@ mod tests {
             reason: "reason".into(),
             expires_in_s: 30,
         };
-        assert_eq!(request.validate().unwrap_err(), "invalid_approval_request");
+        assert_eq!(
+            request.validate().unwrap_err(),
+            "invalid_approval_request"
+        );
     }
 }
