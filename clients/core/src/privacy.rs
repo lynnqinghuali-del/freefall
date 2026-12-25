@@ -332,7 +332,7 @@ pub fn plan_capture(
 }
 
 /// Answers whether a pid is still the same process.
-pub trait ProcessProbe {
+pub trait ProcessProbe: Send {
     fn start_time(&self, pid: u32) -> Option<u64>;
 }
 
