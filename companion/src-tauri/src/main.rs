@@ -1,6 +1,7 @@
 use tauri::Manager;
 
 pub mod voice_contract;
+pub mod voice_protocol;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
