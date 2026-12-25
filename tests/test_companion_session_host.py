@@ -13,7 +13,12 @@ def test_host_requires_start_and_serializes_requests():
         max_active = 0
 
         class SerialBrain:
-            async def run(self, text):
+            def __init__(self):
+                self.tasks = SimpleNamespace(add=lambda text, activate: SimpleNamespace(id=text, status="active"))
+
+            async def run(self, text, under_lock=None):
+                if under_lock:
+                    under_lock()
                 nonlocal active, max_active
                 active += 1
                 max_active = max(max_active, active)
@@ -60,8 +65,11 @@ def test_close_stops_active_brain_and_marks_queued_work_cancelled():
         class CooperativeBrain:
             def __init__(self):
                 self.killswitch = SimpleNamespace(trigger=lambda reason: stopped.set())
+                self.tasks = SimpleNamespace(add=lambda text, activate: SimpleNamespace(id=text, status="active"))
 
-            async def run(self, text):
+            async def run(self, text, under_lock=None):
+                if under_lock:
+                    under_lock()
                 started.set()
                 await stopped.wait()
                 return SimpleNamespace(status="stopped", summary="stopped")
