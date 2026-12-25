@@ -353,9 +353,10 @@ pub fn run_worker<H: RuntimeHandler>(
     } = channels;
     let mut core = RuntimeCore::new(session_id);
     let mut sequencer = EventSequencer::new();
+    let worker_session_id = core.session_id().to_owned();
 
     let emit = |sequencer: &mut EventSequencer, event: RuntimeEvent| {
-        let Ok(envelope) = sequencer.wrap(core.session_id().to_owned(), event) else {
+        let Ok(envelope) = sequencer.wrap(worker_session_id.clone(), event) else {
             return;
         };
         // Event delivery is deliberately non-blocking. A disconnected or
@@ -448,7 +449,11 @@ pub fn run_worker<H: RuntimeHandler>(
         }
 
         match commands_rx.recv_timeout(Duration::from_millis(10)) {
-            Ok(command) => match core.handle_command(command) {
+            Ok(command) => {
+                let task = match &command {
+                    RuntimeCommand::SubmitTask { task, .. } => task.clone(),
+                };
+                match core.handle_command(command) {
                 RuntimeMessageResult::Accepted { task_id } => {
                     if core.transition(RuntimeState::Planning).is_err() {
                         emit(&mut sequencer, RuntimeEvent::Error {
@@ -460,7 +465,7 @@ pub fn run_worker<H: RuntimeHandler>(
                     emit(&mut sequencer, RuntimeEvent::StateChanged {
                         state: RuntimeState::Planning,
                     });
-                    match handler.submit_task(task_id, "") {
+                    match handler.submit_task(task_id, &task) {
                         Ok(()) => {
                             emit(&mut sequencer, RuntimeEvent::TaskAccepted { task_id });
                             let _ = core.transition(RuntimeState::Ready);
@@ -484,7 +489,8 @@ pub fn run_worker<H: RuntimeHandler>(
                     message: "task rejected".into(),
                 }),
                 _ => {}
-            },
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 let _ = handler.stop();
