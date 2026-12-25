@@ -29,6 +29,8 @@ def test_start_command_round_trips_as_utf8_jsonl():
     (json.dumps({"version": 1, "request_id": "", "command": "stop"}), "invalid_request_id"),
     (json.dumps({"version": 1, "request_id": "x", "command": "start"}), "start_requires_stt_spec"),
     (json.dumps({"version": 1, "request_id": "x", "command": "shell"}), "invalid_command"),
+    (json.dumps({"version": 1, "request_id": "x", "command": []}), "invalid_command"),
+    (json.dumps({"version": True, "request_id": "x", "command": "stop"}), "unsupported_protocol_version"),
     (json.dumps({"version": 1, "request_id": "x", "command": "stop", "api_key": "secret"}), "forbidden_field"),
 ])
 def test_rejects_malformed_or_unsafe_commands(value, reason):
