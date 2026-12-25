@@ -1,6 +1,8 @@
 import asyncio
 
 from freefall.runtime.session import RuntimeSession
+from freefall.runtime.host import RuntimeEventBus
+from freefall.clock import SessionClock
 
 
 def test_runtime_session_closes_resources_in_order_and_is_idempotent():
@@ -93,5 +95,21 @@ def test_runtime_session_cancels_and_awaits_voice_task():
         assert cancelled.is_set()
         assert task.done()
         assert task.cancelled()
+
+    asyncio.run(run())
+
+
+
+def test_runtime_session_publishes_lifecycle_events():
+    async def run():
+        events = RuntimeEventBus(SessionClock())
+        received = []
+        events.subscribe(received.append)
+        session = RuntimeSession(events=events)
+
+        await session.close()
+
+        assert [event.type for event in received] == ["session.closing", "session.closed"]
+        assert received[-1].data["cleanup_errors"] == []
 
     asyncio.run(run())
