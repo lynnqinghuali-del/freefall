@@ -954,7 +954,6 @@ async def _run_async(args, cfg: Config) -> int:
     from .brain import Brain, BrainConfig, Printer, RunResult, timing_table
     from .capture.displays import cursor_position
     from .clock import SessionClock
-    from .providers import get_provider
     from .providers._http import aclose_all
     from .safety import KillSwitch, SafetyGate, terminal_confirm
     from .safety.acting import held
@@ -1013,7 +1012,7 @@ async def _run_async(args, cfg: Config) -> int:
         out(f"capture unavailable: {exc}")
         tele.close()
         return 2
-    display, backend, ring, capturer = capture.display, capture.backend, capture.ring, capture.capturer
+    ring, capturer = capture.ring, capture.capturer
     out(
         capture.description.replace(
             ", change-gated",
@@ -1095,7 +1094,7 @@ async def _run_async(args, cfg: Config) -> int:
                 tasks.close()
                 tele.close()
                 await aclose_all()
-                capturer.stop()
+                capture.close()
                 return 2
         else:
             out(
