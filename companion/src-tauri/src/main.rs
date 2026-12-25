@@ -2,6 +2,7 @@ pub mod voice_contract;
 pub mod voice_protocol;
 pub mod voice_worker;
 pub mod approval;
+pub mod permissions;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +115,7 @@ fn main() {
     tauri::Builder::default()
         .manage(voice_worker::VoiceWorkerState::default())
         .manage(approval::ApprovalState::default())
+        .manage(permissions::PermissionState::default())
         .invoke_handler(tauri::generate_handler![
             get_companion_status,
             get_runtime_snapshot,
@@ -121,6 +123,8 @@ fn main() {
             get_voice_setting,
             set_voice_setting,
             approval::resolve_approval,
+            permissions::get_permission_mode,
+            permissions::set_permission_mode,
         ])
         .run(tauri::generate_context!())
         .expect("启动小深 Companion 桌面容器失败");
