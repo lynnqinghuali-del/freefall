@@ -43,6 +43,22 @@ app.innerHTML = `
       <p id="voice-models" class="voice-description">模型配置：等待读取 Freefall 配置</p>
     </section>
 
+
+    <section class="panel permission-panel">
+      <div class="section-heading">
+        <div><span class="eyebrow">PERMISSION CONTROL</span><h2>操作权限</h2></div>
+        <span id="permission-state" class="state-pill">安全预览</span>
+      </div>
+      <label for="permission-mode">授权模式</label>
+      <select id="permission-mode">
+        <option value="preview">安全预览（只观察和分析）</option>
+        <option value="per_action">逐次授权（每次操作询问）</option>
+        <option value="continuous">开放全部权限（当前会话持续授权）</option>
+      </select>
+      <p id="permission-description" class="voice-description">默认不执行桌面操作。持续授权仅对普通操作免除重复确认；高风险操作仍需单独确认。</p>
+      <p id="permission-runtime-note" class="voice-meta">权限偏好尚未读取。</p>
+    </section>
+
     <section class="panel status-panel">
       <div class="section-heading"><div><span class="eyebrow">WORKSPACE</span><h2>工作状态</h2></div><span class="state-pill">等待接入</span></div>
       <div class="empty-state"><div class="empty-icon">⌘</div><strong>尚未连接 Freefall 执行核心</strong><p>下一阶段接入 Runtime、Brain 和任务事件。</p></div>
@@ -126,6 +142,45 @@ const voiceToggle = document.querySelector("#voice-enabled");
 const voiceLabel = document.querySelector("#voice-switch-label");
 const voiceDescription = document.querySelector("#voice-description");
 const voiceEngineStatus = document.querySelector("#voice-engine-status");
+
+const permissionMode = document.querySelector("#permission-mode");
+const permissionState = document.querySelector("#permission-state");
+const permissionDescription = document.querySelector("#permission-description");
+const permissionRuntimeNote = document.querySelector("#permission-runtime-note");
+
+function renderPermissionSetting(setting) {
+  permissionMode.value = setting.mode;
+  permissionState.textContent = setting.mode === "continuous"
+    ? "持续授权" : setting.mode === "per_action" ? "逐次授权" : "安全预览";
+  permissionDescription.textContent = setting.mode === "continuous"
+    ? "当前会话持续授权普通桌面操作；凭据、支付、签名、删除及安全策略等高风险操作仍保留额外确认。可随时切回安全预览。"
+    : setting.mode === "per_action"
+      ? "每次需要授权的操作都会向你请求确认。"
+      : "只允许观察和分析，不允许执行桌面操作。";
+  permissionRuntimeNote.textContent = setting.message;
+}
+
+permissionMode.addEventListener("change", async () => {
+  permissionMode.disabled = true;
+  try {
+    const setting = await invoke("set_permission_mode", { mode: permissionMode.value });
+    renderPermissionSetting(setting);
+  } catch (error) {
+    permissionRuntimeNote.textContent = "权限设置失败：" + String(error);
+    await loadPermissionSetting();
+  } finally {
+    permissionMode.disabled = false;
+  }
+});
+
+async function loadPermissionSetting() {
+  try {
+    renderPermissionSetting(await invoke("get_permission_mode"));
+  } catch (error) {
+    permissionRuntimeNote.textContent = "无法读取权限设置：" + String(error);
+  }
+}
+
 
 function renderVoiceSetting(setting) {
   voiceToggle.checked = setting.enabled;
@@ -225,3 +280,5 @@ try {
   taskState.textContent = "暂时无法读取运行状态";
   taskDetail.textContent = "请检查应用服务并重新启动。";
 }
+
+loadPermissionSetting();
