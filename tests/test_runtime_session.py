@@ -164,7 +164,7 @@ def test_stop_execution_cancels_tasks_owned_by_another_event_loop():
                     raise
 
             tracked["task"] = loop.create_task(command())
-            ready.set()
+            loop.call_soon(ready.set)
             loop.run_forever()
 
         thread = threading.Thread(target=run_loop, daemon=True)
