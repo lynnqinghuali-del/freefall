@@ -87,6 +87,7 @@ impl RuntimeState {
                 | (AwaitingDisclosure, Error)
                 | (Ready, Planning)
                 | (Ready, Stopped)
+                | (Ready, UserTakeover)
                 | (Planning, AwaitingPermission)
                 | (Planning, Executing)
                 | (Planning, Stopped)
@@ -883,6 +884,11 @@ mod tests {
             }),
             RuntimeMessageResult::Rejected(RuntimeErrorCode::InvalidTransition)
         );
+    }
+
+    #[test]
+    fn ready_session_can_enter_user_takeover() {
+        assert!(RuntimeState::Ready.allows(RuntimeState::UserTakeover));
     }
 
     #[test]
