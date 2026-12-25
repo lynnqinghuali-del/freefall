@@ -292,7 +292,6 @@ def _ping_specs(cfg: Config) -> list[str]:
 
 
 async def _ping(spec: str, cfg: Config) -> tuple[bool, str]:
-    from .providers import get_provider
     from .providers.base import Message
 
     try:
@@ -961,7 +960,6 @@ async def _run_async(args, cfg: Config) -> int:
     from .capture.gate import ChangeGate
     from .capture.ring import FrameRing
     from .clock import SessionClock
-    from .decide import get_decider
     from .providers import get_provider
     from .providers._http import aclose_all
     from .safety import KillSwitch, SafetyGate, terminal_confirm
