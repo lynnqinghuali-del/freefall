@@ -8,7 +8,7 @@ first two; voice/STT lifecycle remains owned by the session host.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable
 
 from ..config import Config
 
@@ -17,8 +17,8 @@ from ..config import Config
 class ModelRuntime:
     """Configured model clients shared by one Freefall runtime session."""
 
-    provider: object
-    decider: object
+    provider: Any
+    decider: Any
     decider_spec: str
 
 
