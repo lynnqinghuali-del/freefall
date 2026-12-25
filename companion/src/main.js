@@ -347,7 +347,13 @@ const voiceWorkerListenerReady = listen("xiaoshen://voice-worker", (event) => {
       ? "语音服务：麦克风初始化失败"
       : message.code === "stt_key_missing"
         ? "语音服务：缺少识别密钥"
-        : "语音服务：异常";
+        : message.code === "voice_dependency_missing"
+          ? "语音服务：缺少运行依赖"
+          : message.code === "voice_model_config_invalid"
+            ? "语音服务：模型配置错误"
+            : message.code === "voice_model_timeout"
+              ? "语音服务：模型初始化超时"
+              : "语音服务：启动失败";
     voiceDescription.textContent = lastVoiceError;
   }
 }).catch(() => {});
