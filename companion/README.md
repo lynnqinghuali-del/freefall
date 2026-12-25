@@ -82,3 +82,16 @@ npm.cmd run tauri -- dev
 ```
 
 若 PowerShell 的执行策略拦截 `npm`，使用 `npm.cmd`。本轮修复尚未在用户 Windows 机器上复测。
+
+
+## Runtime Worker (permission-control milestone)
+
+The desktop shell starts the Python worker with:
+
+```powershell
+$env:FREEFALL_PYTHON = "C:\\path\\to\\python.exe"
+```
+
+The worker is launched as `python -u -m freefall.runtime.worker` and communicates with Rust over bounded UTF-8 JSONL on stdin/stdout. Install the Freefall package in that interpreter first (for development, `pip install -e ".[dev]"`).
+
+The worker currently provides session permission synchronization, explicit approval round-trips, immediate revoke, and in-memory task lifecycle metadata. It intentionally reports `desktop_control_enabled=false`: the platform capture/input executor and Brain task planner are not yet attached, so this milestone must not be treated as a live desktop-control build.
