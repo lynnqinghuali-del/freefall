@@ -28,6 +28,19 @@ app.innerHTML = `
       </div>
     </section>
 
+    <section class="panel voice-panel">
+      <div class="section-heading">
+        <div><span class="eyebrow">VOICE CONTROL</span><h2>语音指令</h2></div>
+        <label class="switch-row" for="voice-enabled">
+          <span id="voice-switch-label">关闭</span>
+          <input id="voice-enabled" type="checkbox" role="switch" aria-label="启用语音指令" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+      </div>
+      <p id="voice-description" class="voice-description">语音引擎尚未接入。当前不会访问麦克风，也不会在后台监听。</p>
+      <div class="voice-meta"><span class="voice-dot"></span><span id="voice-engine-status">语音服务：尚未接入</span></div>
+    </section>
+
     <section class="panel status-panel">
       <div class="section-heading"><div><span class="eyebrow">WORKSPACE</span><h2>工作状态</h2></div><span class="state-pill">等待接入</span></div>
       <div class="empty-state"><div class="empty-icon">⌘</div><strong>尚未连接 Freefall 执行核心</strong><p>下一阶段接入 Runtime、Brain 和任务事件。</p></div>
@@ -48,15 +61,43 @@ const statePill = document.querySelector(".state-pill");
 const taskState = document.querySelector(".empty-state strong");
 const taskDetail = document.querySelector(".empty-state p");
 const historyCard = document.querySelector(".quick-card");
+const voiceToggle = document.querySelector("#voice-enabled");
+const voiceLabel = document.querySelector("#voice-switch-label");
+const voiceDescription = document.querySelector("#voice-description");
+const voiceEngineStatus = document.querySelector("#voice-engine-status");
+
+function renderVoiceSetting(setting) {
+  voiceToggle.checked = setting.enabled;
+  voiceLabel.textContent = setting.enabled ? "已开启" : "关闭";
+  voiceDescription.textContent = setting.message;
+  voiceEngineStatus.textContent = setting.engineAvailable
+    ? "语音服务：已连接"
+    : "语音服务：尚未接入（麦克风未启用）";
+}
+
+voiceToggle.addEventListener("change", async () => {
+  voiceToggle.disabled = true;
+  try {
+    const setting = await invoke("set_voice_setting", { enabled: voiceToggle.checked });
+    renderVoiceSetting(setting);
+  } catch {
+    voiceToggle.checked = false;
+    voiceDescription.textContent = "保存语音设置失败，请重启应用后重试。";
+  } finally {
+    voiceToggle.disabled = false;
+  }
+});
 
 try {
-  const [appStatus, runtime, history] = await Promise.all([
+  const [appStatus, runtime, history, voiceSetting] = await Promise.all([
     invoke("get_companion_status"),
     invoke("get_runtime_snapshot"),
-    invoke("get_recent_tasks")
+    invoke("get_recent_tasks"),
+    invoke("get_voice_setting")
   ]);
 
   status.textContent = appStatus.message;
+  renderVoiceSetting(voiceSetting);
   connection.textContent = runtime.connected ? "已连接运行核心" : "尚未连接运行核心";
   statePill.textContent = runtime.connected ? runtime.state : "安全预览模式";
   taskState.textContent = runtime.currentTaskSummary || "尚未连接 Freefall 执行核心";
@@ -65,6 +106,8 @@ try {
   historyCard.querySelector("small").textContent =
     history.available ? `已有 ${history.tasks.length} 条记录` : "历史存储未接入";
 } catch {
+  voiceToggle.disabled = true;
+  voiceDescription.textContent = "无法读取语音设置；当前不会启动麦克风监听。";
   status.textContent = "无法读取桌面服务状态";
   connection.textContent = "服务通信异常";
   statePill.textContent = "连接异常";
