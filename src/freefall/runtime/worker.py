@@ -60,7 +60,7 @@ class CompanionRuntimeWorker:
         self._task["interrupt_reason"] = reason
         self._tasks.append(self._task)
         self._tasks = self._tasks[-100:]
-        self.events.publish("task.state", task=self._task)
+        self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
         self._task = None
 
     def snapshot(self) -> dict[str, Any]:
@@ -102,7 +102,7 @@ class CompanionRuntimeWorker:
                     self._task["permission_mode"] = snapshot.mode
                     self._task["execution_enabled"] = snapshot.granted
                     self._task["permission_generation"] = snapshot.generation
-                    self.events.publish("task.state", task=self._task)
+                    self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
                 if snapshot.mode == "preview":
                     cleanup_errors = asyncio.run(self.session.stop_execution())
                     self._interrupt_current_task("permission_preview")
@@ -140,7 +140,7 @@ class CompanionRuntimeWorker:
                 if self._task is not None:
                     self._task["state"] = "interrupted"
                     self._tasks.append(self._task)
-                    self.events.publish("task.state", task=self._task)
+                    self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
                 permission = self.permissions.snapshot()
                 self._task = {
                     "task_id": task_id,
@@ -151,7 +151,7 @@ class CompanionRuntimeWorker:
                     "permission_generation": permission.generation,
                 }
                 self._tasks = self._tasks[-100:]
-                self.events.publish("task.state", task=self._task)
+                self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
             elif command in {"task_complete", "task_interrupt"}:
                 task_id = value.get("task_id")
                 if set(value) != {"version", "command", "task_id"}:
