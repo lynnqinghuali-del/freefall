@@ -964,6 +964,10 @@ async def _run_async(args, cfg: Config) -> int:
     clock = SessionClock()
     out = Printer(clock)
     tele = Telemetry(cfg.runs_dir, clock)
+    from .runtime.session import RuntimeSession
+    from .providers._http import aclose_all
+
+    session = RuntimeSession(telemetry=tele, close_http=aclose_all, on_close_error=lambda message: out(f"cleanup warning: {message}"))
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"freefall {__version__} | mode={mode} | session {tele.session_id}")
 
@@ -1010,8 +1014,9 @@ async def _run_async(args, cfg: Config) -> int:
         )
     except Exception as exc:
         out(f"capture unavailable: {exc}")
-        tele.close()
+        await session.close()
         return 2
+    session.capture = capture
     ring, capturer = capture.ring, capture.capturer
     out(
         capture.description.replace(
@@ -1022,6 +1027,7 @@ async def _run_async(args, cfg: Config) -> int:
     capture.start()
 
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    session.tasks = tasks
     from .act.ax import element_chain
     from .act.focus import make_front_app
     from .runtime.brain import build_brain_factory
@@ -1060,16 +1066,13 @@ async def _run_async(args, cfg: Config) -> int:
             on_user_input=on_user_input if live else None,
             on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
         ).start()
+        session.monitor = monitor
         brain.user_idle = monitor.idle_for
         if monitor.error:
             out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
             if live:
                 out("refusing --live without the input monitor")
-                monitor.stop()
-                tasks.close()
-                tele.close()
-                await aclose_all()
-                capture.close()
+                await session.close()
                 return 2
         else:
             out(
@@ -1105,6 +1108,7 @@ async def _run_async(args, cfg: Config) -> int:
                 out("no utterance addressed to the agent; nothing to do")
                 return 1
             voice_task = brain._voice_task  # type: ignore[attr-defined]
+            session.voice_task = voice_task
             listed = queue.TaskList([task_text])  # a spoken request is one task (its follow-ups go to this brain)
         if not task_text:
             out("nothing to do: pass --text or --voice/--voice-file")
@@ -1165,13 +1169,7 @@ async def _run_async(args, cfg: Config) -> int:
         killswitch.trigger("Ctrl+C")
         raise
     finally:
-        executor.release_all()
-        capturer.stop()
-        if monitor:
-            monitor.stop()
-        if voice_task:
-            voice_task.cancel()
-        await aclose_all()
+        await session.close()
 
     if n > 1:
         out(queue.report(ended, n))
@@ -1188,8 +1186,7 @@ async def _run_async(args, cfg: Config) -> int:
         f"encode {cs['encode_ms']} ms" + (f", errors {cs['errors']} ({capturer.last_error})" if cs["errors"] else "")
     )
     print(f"log: {tele.path}")
-    tele.close()
-    tasks.close()
+    # Session resources were closed in the finally block above.
     ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
     if n > 1:
         # Every task of the list ran and ended well (a question for the user ends the list early).
