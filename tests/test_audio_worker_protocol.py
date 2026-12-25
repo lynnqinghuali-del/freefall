@@ -48,3 +48,14 @@ def test_rejects_unknown_event_and_oversized_transcript():
         encode_event("execute")
     with pytest.raises(ProtocolError, match="event_too_large"):
         encode_event("transcript", text="字" * (64 * 1024))
+
+
+def test_llm_confirmed_intent_event_round_trips():
+    event = json.loads(encode_event("intent", request_id="voice-1", text="打开浏览器", final=False))
+    assert event == {
+        "version": PROTOCOL_VERSION,
+        "event": "intent",
+        "request_id": "voice-1",
+        "text": "打开浏览器",
+        "final": False,
+    }
