@@ -35,13 +35,13 @@ class CompanionRuntimeWorker:
         self.events.subscribe(self._forward_event)
 
     def _write(self, value: dict[str, Any]) -> None:
-        if len(json.dumps(value, ensure_ascii=False).encode("utf-8")) > 64 * 1024:
-            return
         with self._write_lock:
             if "event" in value:
                 self._sequence += 1
                 value["sequence"] = self._sequence
             line = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+            if len(line.encode("utf-8")) > 64 * 1024:
+                return
             sys.stdout.write(line + "\n")
             sys.stdout.flush()
 
