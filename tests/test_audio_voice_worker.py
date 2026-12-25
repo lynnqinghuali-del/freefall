@@ -1,0 +1,101 @@
+import asyncio
+import io
+import json
+import unittest
+
+from freefall.audio.voice_worker import run_worker
+
+
+class _FakeSTT:
+    name = "fake:test"
+    key_missing = False
+
+    async def transcribe(self, pcm: bytes, rate: int) -> str:
+        return ""
+
+
+class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shutdown_does_not_open_microphone(self):
+        opened = False
+
+        async def source():
+            nonlocal opened
+            opened = True
+            await asyncio.Event().wait()
+            yield b"", 16000
+
+        commands = io.StringIO(json.dumps({
+            "version": 1, "request_id": "bye", "command": "shutdown"
+        }) + "\n")
+        output = io.StringIO()
+        await asyncio.wait_for(
+            run_worker(
+                commands,
+                output,
+                source_factory=source,
+                stt_factory=lambda spec, cfg: _FakeSTT(),
+                config_loader=lambda spec, language: object(),
+            ),
+            timeout=2,
+        )
+        self.assertFalse(opened)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([event["event"] for event in events], ["ready", "state", "stopped"])
+        self.assertEqual(events[1]["state"], "disabled")
+
+    async def test_start_then_stop_closes_source_and_reports_lifecycle(self):
+        opened = asyncio.Event()
+        closed = asyncio.Event()
+
+        async def source():
+            opened.set()
+            try:
+                await asyncio.Event().wait()
+                yield b"", 16000
+            finally:
+                closed.set()
+
+        commands = io.StringIO(
+            json.dumps({
+                "version": 1, "request_id": "start-1", "command": "start",
+                "stt": "fake:test", "language": "zh",
+            }) + "\n" +
+            json.dumps({"version": 1, "request_id": "stop-1", "command": "stop"}) + "\n" +
+            json.dumps({"version": 1, "request_id": "bye", "command": "shutdown"}) + "\n"
+        )
+        output = io.StringIO()
+        await asyncio.wait_for(
+            run_worker(
+                commands,
+                output,
+                source_factory=source,
+                stt_factory=lambda spec, cfg: _FakeSTT(),
+                config_loader=lambda spec, language: object(),
+            ),
+            timeout=3,
+        )
+        self.assertTrue(opened.is_set())
+        self.assertTrue(closed.is_set())
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        states = [event.get("state") for event in events if event["event"] == "state"]
+        self.assertIn("starting", states)
+        self.assertIn("listening", states)
+        self.assertGreaterEqual(states.count("disabled"), 2)
+        self.assertTrue(any(event["event"] == "stopped" and event.get("request_id") == "stop-1"
+                            for event in events))
+
+    async def test_invalid_command_is_reported_without_crashing_worker(self):
+        commands = io.StringIO(
+            "{not json}\n" +
+            json.dumps({"version": 1, "request_id": "bye", "command": "shutdown"}) + "\n"
+        )
+        output = io.StringIO()
+        await asyncio.wait_for(run_worker(commands, output), timeout=2)
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(events[1]["event"], "error")
+        self.assertEqual(events[1]["code"], "invalid_json")
+        self.assertEqual(events[-1]["event"], "stopped")
+
+
+if __name__ == "__main__":
+    unittest.main()
