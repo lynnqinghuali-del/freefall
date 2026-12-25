@@ -172,6 +172,11 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         else:
             self.fail("first start did not report microphone failure")
 
+        # Rust's retry path explicitly sends stop before start to reset
+        # the previous failed voice task while keeping the stdio process alive.
+        commands.put(json.dumps({
+            "version": 1, "request_id": "retry-stop", "command": "stop",
+        }) + "\\n")
         commands.put(start("second"))
         await asyncio.wait_for(opened.wait(), timeout=2)
         for _ in range(100):
@@ -190,6 +195,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
         events = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(source_calls, 2)
         self.assertTrue(any(e.get("event") == "error" and e.get("request_id") == "first" for e in events))
+        self.assertTrue(any(e.get("event") == "stopped" and e.get("request_id") == "retry-stop" for e in events))
         self.assertTrue(any(e.get("event") == "state" and e.get("state") == "listening" for e in events))
 
 
