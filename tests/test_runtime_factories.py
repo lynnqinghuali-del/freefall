@@ -25,7 +25,11 @@ def test_build_capture_runtime_wires_config_and_does_not_start(monkeypatch):
         def stop(self):
             self.stopped = True
 
-    monkeypatch.setattr(capture, "pick_display", lambda index: calls.setdefault("display_index", index) or display)
+    def pick(index):
+        calls["display_index"] = index
+        return display
+
+    monkeypatch.setattr(capture, "pick_display", pick)
     monkeypatch.setattr(capture, "make_backend", lambda name, excluded: backend)
     monkeypatch.setattr(capture, "FrameRing", lambda size: ring)
     monkeypatch.setattr(capture, "Capturer", FakeCapturer)
@@ -60,7 +64,11 @@ def test_build_executor_uses_live_mode_and_shared_killswitch(monkeypatch):
         def __init__(self, got_backend, got_clock, got_killswitch, live=False):
             seen["args"] = (got_backend, got_clock, got_killswitch, live)
 
-    monkeypatch.setattr(execution, "make_input_backend", lambda live: seen.setdefault("live", live) or backend)
+    def make_backend(live):
+        seen["live"] = live
+        return backend
+
+    monkeypatch.setattr(execution, "make_input_backend", make_backend)
     monkeypatch.setattr(execution, "Executor", FakeExecutor)
 
     result = execution.build_executor(live=True, clock=clock, killswitch=killswitch)
