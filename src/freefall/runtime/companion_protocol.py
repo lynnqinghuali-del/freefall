@@ -52,7 +52,7 @@ class CompanionCommand:
             return cls(command=command)
         if command == "set_permission_mode":
             mode, scope = value.get("mode"), value.get("scope")
-            if mode not in {"preview", "per_action", "continuous"}:
+            if not isinstance(mode, str) or mode not in {"preview", "per_action", "continuous"}:
                 raise CompanionProtocolError("invalid_permission_mode")
             if scope != "session":
                 raise CompanionProtocolError("invalid_permission_scope")
