@@ -52,11 +52,12 @@ class WorkerCommand:
             raise ProtocolError("invalid_stt_spec")
         if not isinstance(language, str) or len(language) > 16:
             raise ProtocolError("invalid_language")
-        # Never accept API keys, arbitrary URLs, shell commands, or file paths
-        # from the UI protocol. Provider credentials come from Freefall config.
-        forbidden = {"api_key", "token", "base_url", "command_line", "path"}
-        if forbidden.intersection(value):
-            raise ProtocolError("forbidden_field")
+        # The UI protocol is intentionally allowlisted. Credentials,
+        # arbitrary URLs, shell commands, file paths and unknown future fields
+        # must never cross this process boundary implicitly.
+        allowed = {"version", "request_id", "command", "stt", "language"}
+        if set(value) - allowed:
+            raise ProtocolError("unknown_field")
         return cls(request_id, command, stt, language)
 
 
