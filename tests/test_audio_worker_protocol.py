@@ -59,3 +59,14 @@ def test_llm_confirmed_intent_event_round_trips():
         "text": "打开浏览器",
         "final": False,
     }
+
+
+def test_model_status_event_round_trips_without_credentials():
+    event = json.loads(encode_event("models", request_id="voice-2",
+                                  stt={"vendor": "parakeet", "model": "v3"},
+                                  decider={"vendor": "local", "model": ""},
+                                  planner={"vendor": "openai", "model": "gpt-test"}))
+    assert event["event"] == "models"
+    assert event["stt"]["vendor"] == "parakeet"
+    assert event["decider"]["vendor"] == "local"
+    assert event["planner"]["model"] == "gpt-test"
