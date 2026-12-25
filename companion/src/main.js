@@ -88,7 +88,7 @@ async function answerApproval(approved) {
   approvalOverlay.hidden = true;
   try {
     await invoke("resolve_approval", {
-      response: { requestId: request.requestId, approved }
+      response: { requestId: request.request_id, approved }
     });
   } catch (error) {
     console.error("approval response failed", error);
@@ -99,7 +99,7 @@ document.querySelector("#approval-deny").addEventListener("click", () => answerA
 document.querySelector("#approval-allow").addEventListener("click", () => answerApproval(true));
 listen("xiaoshen://approval-request", (event) => {
   const request = event.payload || {};
-  if (!request.requestId || !request.verb) return;
+  if (!request.request_id || !request.verb) return;
   // If a second request arrives while a dialog is open, deny the old one.
   if (activeApproval) answerApproval(false);
   activeApproval = request;
@@ -108,7 +108,7 @@ listen("xiaoshen://approval-request", (event) => {
   document.querySelector("#approval-reason").textContent =
     request.reason || "此操作需要你的确认。";
   document.querySelector("#approval-expiry").textContent =
-    "本次确认将在 " + (request.expiresInS || 90) + " 秒后失效；超时将自动拒绝。";
+    "本次确认将在 " + (request.expires_in_s || 90) + " 秒后失效；超时将自动拒绝。";
   approvalOverlay.hidden = false;
   document.querySelector("#approval-deny").focus();
   window.setTimeout(() => {
