@@ -463,3 +463,104 @@ def test_companion_brain_host_emits_kill_switch_event_from_monitor():
     )
     runner.cancel()
     runner.close()
+
+
+
+def test_input_monitor_start_failure_does_not_break_safe_preview():
+    completed = threading.Event()
+    events = []
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+
+    class BrokenMonitorFactory:
+        def __init__(self, *_args, **_kwargs):
+            raise OSError("hook unavailable")
+
+    class FakeBrain:
+        killswitch = object()
+        user_idle = None
+
+        def interrupt(self, *_args):
+            pass
+
+        async def run(self, _text):
+            completed.set()
+            return SimpleNamespace(status="done", summary="只读预览完成", turns=1, commands=0)
+
+    brain = FakeBrain()
+    host.events.subscribe(events.append)
+    runner = CompanionBrainHost(host, input_monitor_factory=BrokenMonitorFactory)
+    runner._brain_factory = lambda: brain
+
+    assert runner.submit("monitor-fallback", "描述当前屏幕")
+    assert completed.wait(2.0)
+    deadline = time.monotonic() + 2.0
+    while runner.busy and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    status = next(event for event in events if event.type == "runtime.input_monitor")
+    assert status.data == {"enabled": False, "error": "OSError"}
+    assert any(
+        event.type == "task.state" and event.data.get("task", {}).get("state") == "done"
+        for event in events
+    )
+    runner.close()
+
+
+def test_input_monitor_is_reused_for_successive_brain_tasks():
+    completed = threading.Event()
+    factory_calls = []
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+
+    class FakeMonitor:
+        def __init__(self, killswitch, *, on_user_input, on_kill):
+            self.on_user_input = on_user_input
+            self.error = None
+
+        def start(self):
+            return self
+
+        def idle_for(self):
+            return 1.0
+
+        def stop(self):
+            pass
+
+    def monitor_factory(*args, **kwargs):
+        factory_calls.append(1)
+        return FakeMonitor(*args, **kwargs)
+
+    brains = []
+
+    class FakeBrain:
+        killswitch = object()
+
+        def __init__(self):
+            self.user_idle = None
+
+        def interrupt(self, *_args):
+            pass
+
+        async def run(self, _text):
+            completed.set()
+            return SimpleNamespace(status="done", summary="", turns=1, commands=0)
+
+    runner = CompanionBrainHost(host, input_monitor_factory=monitor_factory)
+
+    def wait_idle():
+        deadline = time.monotonic() + 2.0
+        while runner.busy and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not runner.busy
+
+    for task_id in ("first", "second"):
+        completed.clear()
+        brain = FakeBrain()
+        brains.append(brain)
+        runner._brain_factory = lambda brain=brain: brain
+        assert runner.submit(task_id, "检查屏幕")
+        assert completed.wait(2.0)
+        wait_idle()
+        assert brain.user_idle() == 1.0
+
+    assert len(factory_calls) == 1
+    runner.close()
