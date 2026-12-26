@@ -178,6 +178,7 @@ class CompanionRuntimeWorker:
                     "title": title.strip(),
                     "state": "queued",
                     "permission_mode": permission.mode,
+                    "permission_granted": permission.granted,
                     "execution_enabled": False,
                     "permission_generation": permission.generation,
                     "execution_mode": "safe_preview",
