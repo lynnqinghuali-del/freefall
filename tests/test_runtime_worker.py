@@ -48,8 +48,7 @@ def test_worker_starts_preview_only_and_syncs_permission_mode():
         assert after["permission"]["scope"] == "session"
         assert after["permission"]["granted"] is True
         assert after["desktop_control_enabled"] is False
-        asyncio.run(worker.session.close())
-        worker._closed = True
+        worker.close()
 
 
 def test_worker_tracks_active_completed_and_interrupted_tasks():
