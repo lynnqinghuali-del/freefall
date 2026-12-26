@@ -139,3 +139,105 @@ def test_companion_brain_host_delivers_voice_followup_on_brain_event_loop():
     assert received.wait(2.0)
     runner.cancel()
     runner.close()
+
+
+def test_companion_brain_factory_is_forced_into_safe_preview(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import freefall.cli as cli
+    import freefall.config as config
+    import freefall.providers._http as http
+    import freefall.safety as safety
+    import freefall.tasks as tasks
+    import freefall.telemetry as telemetry
+    import freefall.capture.displays as displays
+    import freefall.runtime.brain as brain_runtime
+    import freefall.runtime.capture as capture_runtime
+    import freefall.runtime.companion_brain as companion_brain
+    import freefall.runtime.execution as execution_runtime
+    import freefall.runtime.models as model_runtime_module
+
+    cfg = SimpleNamespace(
+        provider="configured-planner",
+        decider="configured-decider",
+        stt="configured-stt",
+        runs_dir=tmp_path,
+        data_dir=tmp_path,
+        display=0,
+        confirmations=True,
+    )
+    monkeypatch.setattr(config, "load_config", lambda *_args, **_kwargs: cfg)
+    monkeypatch.setattr(cli, "_vendor_has_key", lambda *_args: True)
+    monkeypatch.setattr(http, "aclose_all", lambda: None)
+    monkeypatch.setattr(companion_brain.sys, "platform", "win32")
+    monkeypatch.setattr(displays, "cursor_position", lambda: (0, 0))
+
+    class FakeTelemetry:
+        session_id = "test-session"
+
+        def __init__(self, *_args):
+            pass
+
+        def close(self):
+            pass
+
+    class FakeTasks:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def close(self):
+            pass
+
+    class FakeExecutor:
+        def release_all(self):
+            pass
+
+    class FakeCapture:
+        ring = object()
+
+        def start(self):
+            return self
+
+        def close(self):
+            pass
+
+    class FakeKillSwitch:
+        def trigger(self, _reason):
+            pass
+
+    observed = {}
+    monkeypatch.setattr(telemetry, "Telemetry", FakeTelemetry)
+    monkeypatch.setattr(tasks, "TaskStore", FakeTasks)
+    monkeypatch.setattr(safety, "KillSwitch", FakeKillSwitch)
+    monkeypatch.setattr(
+        model_runtime_module,
+        "build_model_runtime",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            provider=object(), decider=object(), decider_spec="local"
+        ),
+    )
+
+    def build_executor(*, live, **_kwargs):
+        observed["executor_live"] = live
+        return FakeExecutor()
+
+    def build_capture(*_args, **_kwargs):
+        return FakeCapture()
+
+    def build_brain_factory(**kwargs):
+        observed["brain_live"] = kwargs["live"]
+        observed["permission_manager"] = kwargs["permission_manager"]
+        return lambda: object()
+
+    monkeypatch.setattr(execution_runtime, "build_executor", build_executor)
+    monkeypatch.setattr(capture_runtime, "build_capture_runtime", build_capture)
+    monkeypatch.setattr(brain_runtime, "build_brain_factory", build_brain_factory)
+
+    host = build_host_runtime(SessionClock(), permission_mode="continuous")
+    runner = CompanionBrainHost(host)
+    runner._build_brain_factory()
+
+    assert observed["executor_live"] is False
+    assert observed["brain_live"] is False
+    assert observed["permission_manager"] is host.permissions
+    runner.close()
