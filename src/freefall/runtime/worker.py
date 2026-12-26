@@ -197,6 +197,7 @@ class CompanionRuntimeWorker:
                     if self._task is not None:
                         previous = self._task
                         previous["state"] = "interrupted"
+                        previous["interrupt_reason"] = "superseded_by_new_task"
                         self._task = None
                         self._tasks.append(previous)
                         self.events.publish("task.state", task=dict(previous), recent_count=len(self._tasks))
