@@ -1,0 +1,223 @@
+"""Safe-preview Brain session owned by the Companion Runtime Worker.
+
+This host deliberately reuses Freefall's configured model, capture, executor,
+TaskStore, SafetyGate and Brain factories. The first integration milestone is
+read-only planning: the Executor is always built with live=False.
+"""
+from __future__ import annotations
+
+import asyncio
+import sys
+import threading
+from pathlib import Path
+
+from ..clock import SessionClock
+from .session import RuntimeSession
+
+
+class CompanionBrainHost:
+    """Run one Freefall Brain at a time while keeping the IPC reader responsive."""
+
+    def __init__(self, host, session: RuntimeSession | None = None) -> None:
+        self.host = host
+        self.session = session or RuntimeSession()
+        self.host.attach(self.session)
+        self._lock = threading.RLock()
+        self._thread: threading.Thread | None = None
+        self._closed = False
+        self._brain_factory = None
+        self._runtime_models: dict[str, str] = {}
+
+    @property
+    def busy(self) -> bool:
+        with self._lock:
+            return self._thread is not None and self._thread.is_alive()
+
+    def submit(self, task_id: str, text: str) -> bool:
+        if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
+            return False
+        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            return False
+        with self._lock:
+            if self._closed or (self._thread is not None and self._thread.is_alive()):
+                return False
+            self._thread = threading.Thread(
+                target=self._thread_main,
+                args=(task_id, text.strip()),
+                name="xiaoshen-companion-brain",
+                daemon=True,
+            )
+            self._thread.start()
+            return True
+
+    def _note(self, message: str) -> None:
+        self.host.events.publish("brain.log", message=message[:1000])
+
+    def _build_brain_factory(self):
+        if self._brain_factory is not None:
+            return self._brain_factory
+
+        from ..cli import _vendor_has_key
+        from ..config import load_config
+        from ..providers._http import aclose_all
+        from ..safety import KillSwitch
+        from ..tasks import TaskStore
+        from ..telemetry import Telemetry
+        from .brain import build_brain_factory
+        from .capture import build_capture_runtime
+        from .execution import build_executor
+        from .models import build_model_runtime
+
+        cfg = load_config(None, {})
+        clock = SessionClock()
+        telemetry = Telemetry(cfg.runs_dir, clock)
+        self.session.telemetry = telemetry
+        self.session.close_http = aclose_all
+
+        model_runtime = build_model_runtime(
+            cfg,
+            key_available=lambda spec: _vendor_has_key(cfg, spec),
+            on_note=self._note,
+        )
+        self._runtime_models = {
+            "planner": cfg.provider,
+            "decider": model_runtime.decider_spec,
+        }
+
+        killswitch = KillSwitch()
+        executor = build_executor(live=False, clock=clock, killswitch=killswitch)
+        self.session.executor = executor
+
+        def capture_lost() -> None:
+            killswitch.trigger("screen capture failed")
+            try:
+                executor.release_all()
+            except Exception:
+                pass
+
+        capture = build_capture_runtime(
+            cfg,
+            display_index=cfg.display,
+            capture_backend="auto",
+            clock=clock,
+            on_capture_lost=capture_lost,
+        )
+        self.session.capture = capture
+        capture.start()
+
+        tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=telemetry.session_id)
+        self.session.tasks = tasks
+
+        from ..capture.displays import cursor_position
+
+        ax_chain = None
+        if sys.platform != "win32":
+            from ..act.ax import element_chain
+            ax_chain = element_chain
+
+        self._brain_factory = build_brain_factory(
+            cfg=cfg,
+            live=False,
+            provider=model_runtime.provider,
+            decider=model_runtime.decider,
+            ring=capture.ring,
+            executor=executor,
+            clock=clock,
+            telemetry=telemetry,
+            tasks=tasks,
+            killswitch=killswitch,
+            printer=self.host.printer,
+            confirm=self.host.approvals.confirm,
+            cursor=cursor_position,
+            ax_chain=ax_chain,
+            front_app=None,
+            confirmations=cfg.confirmations,
+            show_events=True,
+            permission_manager=self.host.permissions,
+        )
+        self.host.events.publish(
+            "brain.models",
+            planner=self._runtime_models["planner"],
+            decider=self._runtime_models["decider"],
+            stt=cfg.stt,
+            execution_mode="safe_preview",
+        )
+        self._note("Freefall Brain 已初始化；当前为安全预览模式，不会注入鼠标或键盘。")
+        return self._brain_factory
+
+    async def _run_task(self, task_id: str, text: str) -> None:
+        try:
+            factory = self._build_brain_factory()
+            brain = factory()
+            current = asyncio.current_task()
+            if current is not None:
+                self.session.track_execution_task(current)
+            self.host.events.publish(
+                "task.state",
+                task={"task_id": task_id, "title": text, "state": "planning",
+                      "execution_mode": "safe_preview"},
+                recent_count=0,
+            )
+            result = await brain.run(text)
+            status = getattr(result, "status", "unknown")
+            summary = getattr(result, "summary", "") or ""
+            self.host.events.publish(
+                "task.state",
+                task={"task_id": task_id, "title": text, "state": status,
+                      "summary": summary[:1000], "execution_mode": "safe_preview"},
+                recent_count=0,
+            )
+            self.host.events.publish(
+                "brain.completed",
+                task_id=task_id,
+                status=status,
+                turns=int(getattr(result, "turns", 0) or 0),
+                commands=int(getattr(result, "commands", 0) or 0),
+                summary=summary[:1000],
+            )
+        except asyncio.CancelledError:
+            self.host.events.publish(
+                "task.state",
+                task={"task_id": task_id, "title": text, "state": "interrupted"},
+                recent_count=0,
+            )
+            raise
+        except Exception as exc:
+            self.host.events.publish(
+                "runtime.error",
+                error="brain_start_or_run_failed",
+                detail=type(exc).__name__,
+                task_id=task_id,
+            )
+
+    def _thread_main(self, task_id: str, text: str) -> None:
+        try:
+            asyncio.run(self._run_task(task_id, text))
+        except asyncio.CancelledError:
+            pass
+        finally:
+            with self._lock:
+                self._thread = None
+
+    def cancel(self) -> None:
+        """Cancel the active Brain task and release any held input."""
+        with self._lock:
+            active = self._thread is not None and self._thread.is_alive()
+        if active:
+            try:
+                asyncio.run(self.session.stop_execution())
+            except Exception:
+                self.host.events.publish("runtime.error", error="brain_cancel_failed")
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            thread = self._thread
+        try:
+            asyncio.run(self.session.close())
+        except Exception:
+            self.host.events.publish("runtime.error", error="brain_session_close_failed")
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=3.0)
