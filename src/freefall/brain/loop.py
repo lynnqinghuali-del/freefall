@@ -1140,7 +1140,9 @@ class Brain:
         left down."""
         if self._refused_turn and not self.cfg.guide and self._lets_go(cmd):
             return False
-        if self._read_only_first_turn() and cmd.verb not in RESUME_OBSERVATION_VERBS:
+        if self._read_only_first_turn() and (
+            cmd.verb not in RESUME_OBSERVATION_VERBS or (self._refused_turn and cmd.verb == "done")
+        ):
             return True
         held = self.gate.held_keys()
         if (
@@ -2639,7 +2641,7 @@ class Brain:
         )
         if turn <= self.cfg.read_only_first_turns:
             prompt += (
-                "\\nRESUME RECONCILIATION GATE (ENFORCED BY THE RUNTIME): this is a read-only turn. "
+                "\nRESUME RECONCILIATION GATE (ENFORCED BY THE RUNTIME): this is a read-only turn. "
                 "Inspect the fresh screenshot and use inspect for a zoom if needed. You may only use "
                 "inspect, say, wait, done or release in this turn. Do not click, type, press, open, "
                 "copy, draw, or otherwise change the desktop. Any other command will be rejected. "
