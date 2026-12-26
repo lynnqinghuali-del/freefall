@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from types import SimpleNamespace
@@ -49,7 +50,7 @@ def test_companion_brain_host_cancel_releases_tracked_task():
 
     async def blocked(_text):
         started.set()
-        threading.Event().wait(10.0)
+        await asyncio.Event().wait()
         return SimpleNamespace(status="done", summary="", turns=0, commands=0)
 
     runner._brain_factory = lambda: SimpleNamespace(run=blocked)
