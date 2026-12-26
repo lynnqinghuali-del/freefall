@@ -259,6 +259,9 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("task_not_recoverable")
                 permission = self.permissions.snapshot()
                 context = _build_resume_context(checkpoint)
+                capture = self.session.capture
+                ring = getattr(capture, "ring", None)
+                fresh_frame_after_seq = ring.seq if ring is not None else 0
                 task = {
                     "task_id": task_id,
                     "title": checkpoint["title"],
@@ -269,11 +272,19 @@ class CompanionRuntimeWorker:
                     "permission_generation": permission.generation,
                     "execution_mode": "safe_preview",
                     "resuming": True,
+                    "resume_requires_fresh_screen": True,
+                    "resume_read_only_turns": 1,
                 }
                 with self._task_lock:
                     self._task = task
                     self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
-                    if not self.brain.submit(task_id, checkpoint["title"], initial_context=context):
+                    if not self.brain.submit(
+                        task_id,
+                        checkpoint["title"],
+                        initial_context=context,
+                        fresh_frame_after_seq=fresh_frame_after_seq,
+                        read_only_first_turns=1,
+                    ):
                         task["state"] = "interrupted"
                         task["interrupt_reason"] = "resume_rejected"
                         self._task = None
