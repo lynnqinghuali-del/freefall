@@ -16,6 +16,7 @@ from typing import Any
 from .companion_protocol import CompanionCommand, CompanionProtocolError, PROTOCOL_VERSION
 from .host import build_host_runtime
 from .session import RuntimeSession
+from .companion_brain import CompanionBrainHost
 from ..clock import SessionClock
 
 
@@ -28,6 +29,7 @@ class CompanionRuntimeWorker:
         self.approvals = self.host.approvals
         self.session = RuntimeSession()
         self.host.attach(self.session)
+        self.brain = CompanionBrainHost(self.host, self.session)
         self._write_lock = threading.Lock()
         self._sequence = 0
         self._task: dict[str, Any] | None = None
@@ -80,7 +82,7 @@ class CompanionRuntimeWorker:
                 },
                 "task": self._task,
                 "recent_tasks": self._tasks[-20:],
-                "detail": "Runtime Worker 已连接；桌面执行适配器尚未启用。",
+                "detail": "Runtime Worker 已连接；Brain 将以安全预览模式分析屏幕，不会注入鼠标或键盘。",
             },
         }
 
@@ -145,15 +147,22 @@ class CompanionRuntimeWorker:
                     self._task["state"] = "interrupted"
                     self._tasks.append(self._task)
                     self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
+                if self.brain.busy:
+                    raise CompanionProtocolError("brain_task_already_running")
                 permission = self.permissions.snapshot()
-                self._task = {
+                task = {
                     "task_id": task_id,
                     "title": title.strip(),
-                    "state": "active",
+                    "state": "queued",
                     "permission_mode": permission.mode,
-                    "execution_enabled": permission.granted,
+                    "execution_enabled": False,
                     "permission_generation": permission.generation,
+                    "execution_mode": "safe_preview",
                 }
+                self._task = task
+                if not self.brain.submit(task_id, title.strip()):
+                    self._task = None
+                    raise CompanionProtocolError("brain_task_start_rejected")
                 self._tasks = self._tasks[-100:]
                 self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
             elif command in {"task_complete", "task_interrupt"}:
@@ -162,6 +171,8 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("unknown_field")
                 if not isinstance(task_id, str) or self._task is None or self._task["task_id"] != task_id:
                     raise CompanionProtocolError("task_not_current")
+                if command == "task_interrupt":
+                    self.brain.cancel()
                 self._task["state"] = "completed" if command == "task_complete" else "interrupted"
                 self._tasks.append(self._task)
                 self._tasks = self._tasks[-100:]
@@ -191,7 +202,7 @@ class CompanionRuntimeWorker:
             self._task["state"] = "interrupted"
             self._tasks.append(self._task)
             self._task = None
-        asyncio.run(self.session.close())
+        self.brain.close()
         self._write({"version": PROTOCOL_VERSION, "event": "runtime.closed", "data": {}})
 
 
