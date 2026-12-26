@@ -344,7 +344,13 @@ pub fn set_runtime_task(
             "command": "task_interrupt",
             "task_id": task_id
         }),
-        "start" => return Err("invalid_runtime_task_title".into()),
+        "followup" if !title.trim().is_empty() && title.len() <= 8000 => json!({
+            "version": 1,
+            "command": "task_followup",
+            "task_id": task_id,
+            "text": title
+        }),
+        "start" | "followup" => return Err("invalid_runtime_task_title".into()),
         _ => return Err("invalid_runtime_task_action".into()),
     };
 
