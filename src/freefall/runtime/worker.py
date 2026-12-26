@@ -1,9 +1,8 @@
 """Companion JSONL Runtime Worker.
 
-This worker owns one RuntimeSession and its permission state. It deliberately
-starts without a desktop executor: connection/permission synchronization is
-available, but desktop control remains disabled until a platform runtime is
-attached by the host.
+The worker owns one RuntimeSession and permission state. Brain resources are
+created lazily on the first task and always use Freefall safe-preview mode;
+mouse/keyboard injection remains disabled in this integration milestone.
 """
 from __future__ import annotations
 
@@ -232,7 +231,7 @@ def main() -> int:
             "connected": True,
             "desktop_control_enabled": False,
             "permission_mode": "preview",
-            "detail": "Runtime Worker 已连接；桌面执行适配器尚未启用。",
+            "detail": "Runtime Worker 已连接；Brain 安全预览已就绪，桌面输入注入保持关闭。",
         },
     })
     try:
