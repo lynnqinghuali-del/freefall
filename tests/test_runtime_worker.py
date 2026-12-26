@@ -1,7 +1,9 @@
 import asyncio
 import io
 import json
+import tempfile
 from contextlib import redirect_stdout
+from pathlib import Path
 
 from freefall.runtime.worker import CompanionRuntimeWorker
 
@@ -11,7 +13,13 @@ def command(name, **fields):
 
 
 def worker_with_fake_brain(journal_path=None):
+    temporary_directory = None
+    if journal_path is None:
+        temporary_directory = tempfile.TemporaryDirectory()
+        journal_path = Path(temporary_directory.name) / "companion_tasks.sqlite3"
     worker = CompanionRuntimeWorker(journal_path=journal_path)
+    if temporary_directory is not None:
+        worker._test_journal_tempdir = temporary_directory
 
     class FakeBrain:
         busy = False
@@ -35,7 +43,7 @@ def worker_with_fake_brain(journal_path=None):
 def test_worker_starts_preview_only_and_syncs_permission_mode():
     output = io.StringIO()
     with redirect_stdout(output):
-        worker = CompanionRuntimeWorker()
+        worker = worker_with_fake_brain()
         before = worker.snapshot()["data"]
         assert before["permission"]["mode"] == "preview"
         assert before["desktop_control_enabled"] is False
@@ -102,7 +110,7 @@ def test_worker_revoke_returns_to_preview_and_emits_stop_signal():
 def test_worker_rejects_unknown_modes_and_mismatched_task_ids():
     output = io.StringIO()
     with redirect_stdout(output):
-        worker = CompanionRuntimeWorker()
+        worker = worker_with_fake_brain()
         assert worker.handle(command("set_permission_mode", mode="unrestricted", scope="session"))
         assert worker.handle(command("task_complete", task_id="not-current"))
         events = [json.loads(line) for line in output.getvalue().splitlines()]
@@ -116,7 +124,7 @@ def test_worker_routes_explicit_approval_response_to_session_broker():
 
     output = io.StringIO()
     with redirect_stdout(output):
-        worker = CompanionRuntimeWorker()
+        worker = worker_with_fake_brain()
 
         async def run():
             pending = asyncio.create_task(worker.approvals.confirm(
