@@ -10,6 +10,25 @@ def command(name, **fields):
     return json.dumps({"version": 1, "command": name, **fields})
 
 
+def worker_with_fake_brain():
+    worker = CompanionRuntimeWorker()
+
+    class FakeBrain:
+        busy = False
+
+        def submit(self, task_id, text):
+            return True
+
+        def cancel(self):
+            return None
+
+        def close(self):
+            asyncio.run(worker.session.close())
+
+    worker.brain = FakeBrain()
+    return worker
+
+
 def test_worker_starts_preview_only_and_syncs_permission_mode():
     output = io.StringIO()
     with redirect_stdout(output):
@@ -33,9 +52,9 @@ def test_worker_starts_preview_only_and_syncs_permission_mode():
 def test_worker_tracks_active_completed_and_interrupted_tasks():
     output = io.StringIO()
     with redirect_stdout(output):
-        worker = CompanionRuntimeWorker()
+        worker = worker_with_fake_brain()
         assert worker.handle(command("task_start", task_id="task-1", title="整理文件"))
-        assert worker.snapshot()["data"]["task"]["state"] == "active"
+        assert worker.snapshot()["data"]["task"]["state"] == "queued"
 
         assert worker.handle(command("task_start", task_id="task-2", title="继续研究"))
         recent = worker.snapshot()["data"]["recent_tasks"]
@@ -51,7 +70,7 @@ def test_worker_tracks_active_completed_and_interrupted_tasks():
 def test_worker_revoke_returns_to_preview_and_emits_stop_signal():
     output = io.StringIO()
     with redirect_stdout(output):
-        worker = CompanionRuntimeWorker()
+        worker = worker_with_fake_brain()
         worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
         worker.handle(command("task_start", task_id="task-revoked", title="正在执行"))
         assert worker.handle(command("revoke_permissions"))
@@ -104,7 +123,7 @@ def test_worker_routes_explicit_approval_response_to_session_broker():
 def test_active_task_permission_metadata_tracks_session_mode_changes():
     output = io.StringIO()
     with redirect_stdout(output):
-        worker = CompanionRuntimeWorker()
+        worker = worker_with_fake_brain()
         worker.handle(command("task_start", task_id="task-1", title="分析"))
         assert worker.snapshot()["data"]["task"]["execution_enabled"] is False
         worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
@@ -118,7 +137,7 @@ def test_active_task_permission_metadata_tracks_session_mode_changes():
 def test_switching_back_to_preview_interrupts_current_task():
     output = io.StringIO()
     with redirect_stdout(output):
-        worker = CompanionRuntimeWorker()
+        worker = worker_with_fake_brain()
         worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
         worker.handle(command("task_start", task_id="task-1", title="操作中"))
         worker.handle(command("set_permission_mode", mode="preview", scope="session"))
