@@ -49,8 +49,9 @@ class CompanionRuntimeWorker:
             sys.stdout.flush()
 
     def _forward_event(self, event) -> None:
+        data = dict(event.data)
         if event.type == "task.state":
-            task = event.data.get("task")
+            task = data.get("task")
             if isinstance(task, dict):
                 with self._task_lock:
                     if self._task is not None and task.get("task_id") == self._task.get("task_id"):
@@ -62,25 +63,31 @@ class CompanionRuntimeWorker:
                             self._tasks.append(self._task)
                             self._tasks = self._tasks[-100:]
                             self._task = None
+                    data["recent_count"] = len(self._tasks)
         self._write({
             "version": PROTOCOL_VERSION,
             "event": event.type,
-            "data": event.data,
+            "data": data,
         })
 
     def _interrupt_current_task(self, reason: str) -> None:
-        if self._task is None:
-            return
-        task = self._task
-        task["state"] = "interrupted"
-        task["interrupt_reason"] = reason
-        self._task = None
-        self._tasks.append(task)
-        self._tasks = self._tasks[-100:]
-        self.events.publish("task.state", task=task, recent_count=len(self._tasks))
+        with self._task_lock:
+            if self._task is None:
+                return
+            task = self._task
+            task["state"] = "interrupted"
+            task["interrupt_reason"] = reason
+            self._task = None
+            self._tasks.append(task)
+            self._tasks = self._tasks[-100:]
+            recent_count = len(self._tasks)
+        self.events.publish("task.state", task=task, recent_count=recent_count)
 
     def snapshot(self) -> dict[str, Any]:
         permission = self.permissions.snapshot()
+        with self._task_lock:
+            current_task = dict(self._task) if self._task is not None else None
+            recent_tasks = [dict(task) for task in self._tasks[-20:]]
         return {
             "version": PROTOCOL_VERSION,
             "event": "runtime.snapshot",
@@ -94,8 +101,8 @@ class CompanionRuntimeWorker:
                     "granted": permission.granted,
                     "generation": permission.generation,
                 },
-                "task": self._task,
-                "recent_tasks": self._tasks[-20:],
+                "task": current_task,
+                "recent_tasks": recent_tasks,
                 "detail": "Runtime Worker 已连接；Brain 将以安全预览模式分析屏幕，不会注入鼠标或键盘。",
             },
         }
