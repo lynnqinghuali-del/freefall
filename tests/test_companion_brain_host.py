@@ -277,3 +277,34 @@ def test_companion_brain_host_shutdown_waits_for_resource_startup():
 
     assert runner.session.closed
     assert not runner.busy
+
+
+
+def test_companion_brain_host_seeds_resume_context_without_changing_voice_grounding():
+    started = threading.Event()
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+    runner = CompanionBrainHost(host)
+
+    class FakeBrain:
+        def __init__(self):
+            self.feedback = []
+            self.transcript = []
+
+        async def run(self, text):
+            assert text == "核对当前工作窗口"
+            started.set()
+            return SimpleNamespace(status="done", summary="已重新检查", turns=1, commands=0)
+
+    brain = FakeBrain()
+    runner._brain_factory = lambda: brain
+    checkpoint = "Resume checkpoint: inspect the current screen before continuing."
+
+    assert runner.submit("resume-1", "核对当前工作窗口", initial_context=checkpoint)
+    assert started.wait(2.0)
+    deadline = time.monotonic() + 2.0
+    while runner.busy and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert checkpoint in brain.feedback
+    assert brain.transcript == []
+    runner.close()
