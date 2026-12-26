@@ -43,6 +43,59 @@ async def _fake_result(text, completed):
     return SimpleNamespace(status="done", summary=f"预览完成：{text}", turns=1, commands=0)
 
 
+def test_resume_waits_for_post_request_frame_and_sets_read_only_turn():
+    from types import SimpleNamespace
+
+    completed = threading.Event()
+    observed = {}
+
+    class FakeRing:
+        async def wait_for(self, predicate, timeout):
+            observed["timeout"] = timeout
+            frame = SimpleNamespace(seq=12)
+            assert predicate(frame)
+            observed["fresh_frame_seq"] = frame.seq
+            return frame
+
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+    runner = CompanionBrainHost(host)
+    runner.session.capture = SimpleNamespace(ring=FakeRing(), close=lambda: None)
+
+    class FakeBrain:
+        cfg = SimpleNamespace(read_only_first_turns=0)
+        feedback = []
+
+        async def run(self, text):
+            observed["read_only_first_turns"] = self.cfg.read_only_first_turns
+            observed["task_text"] = text
+            completed.set()
+            return SimpleNamespace(status="done", summary="reconciled", turns=1, commands=0)
+
+    brain = FakeBrain()
+    runner._brain_factory = lambda: brain
+
+    assert runner.submit(
+        "resume-task",
+        "恢复任务",
+        fresh_frame_after_seq=11,
+        read_only_first_turns=1,
+    )
+    assert completed.wait(2.0)
+    deadline = time.monotonic() + 2.0
+    while runner.busy and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert observed == {
+        "timeout": 5.0,
+        "fresh_frame_seq": 12,
+        "read_only_first_turns": 1,
+        "task_text": "恢复任务",
+    }
+    events = []
+    runner.host.events.subscribe(events.append)
+    runner.close()
+
+
 def test_companion_brain_host_cancel_releases_tracked_task():
     started = threading.Event()
     events = []
