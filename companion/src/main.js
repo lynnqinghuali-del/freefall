@@ -230,6 +230,16 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     });
   } else if (message.event === "runtime.stop_requested") {
     taskDetail.textContent = "权限已撤销：运行时已收到停止与释放输入请求。";
+  } else if (message.event === "runtime.input_monitor") {
+    permissionRuntimeNote.textContent = data.enabled
+      ? "用户接管监控已启用：检测到键盘或鼠标操作时，小深会中断当前任务。Esc 连按两次可触发紧急停止。"
+      : "用户接管监控未能启动；当前仍为安全预览模式。" +
+        (data.error ? " 原因：" + data.error : "");
+  } else if (message.event === "runtime.kill_switch") {
+    taskDetail.textContent = "已触发紧急停止（Esc 连按两次）。当前任务已请求中断。";
+    document.querySelector("#send").disabled = false;
+    document.querySelector("#cancel-task").disabled = true;
+    activeTaskId = null;
   } else if (message.event === "task.state") {
     if (data.task?.task_id) activeTaskId = data.task.task_id;
     taskState.textContent = data.task?.title || "当前没有活动任务";
