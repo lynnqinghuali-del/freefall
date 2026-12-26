@@ -19,6 +19,9 @@ def worker_with_fake_brain():
         def submit(self, task_id, text):
             return True
 
+        def add_utterance(self, task_id, text):
+            return True
+
         def cancel(self):
             return None
 
@@ -66,6 +69,19 @@ def test_worker_tracks_active_completed_and_interrupted_tasks():
         assert worker.snapshot()["data"]["recent_tasks"][-1]["state"] == "completed"
         worker.close()
 
+
+
+def test_worker_routes_voice_followup_to_current_brain_task():
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = worker_with_fake_brain()
+        assert worker.handle(command("task_start", task_id="voice-task", title="检查屏幕"))
+        assert worker.handle(command(
+            "task_followup", task_id="voice-task", text="再检查一下右侧窗口"
+        ))
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        assert any(item.get("event") == "voice.followup.accepted" for item in events)
+        worker.close()
 
 def test_worker_revoke_returns_to_preview_and_emits_stop_signal():
     output = io.StringIO()
