@@ -113,3 +113,29 @@ def test_companion_brain_host_rejects_invalid_or_oversized_task():
     assert not runner.submit("task", " ")
     assert not runner.submit("task", "x" * 8001)
     runner.close()
+
+
+def test_companion_brain_host_delivers_voice_followup_on_brain_event_loop():
+    started = threading.Event()
+    received = threading.Event()
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+    runner = CompanionBrainHost(host)
+
+    class FakeBrain:
+        def add_utterance(self, text):
+            assert text == "继续检查"
+            received.set()
+
+        async def run(self, _text):
+            started.set()
+            await asyncio.Event().wait()
+
+    brain = FakeBrain()
+    runner._brain_factory = lambda: brain
+
+    assert runner.submit("active-voice-task", "检查屏幕")
+    assert started.wait(2.0)
+    assert runner.add_utterance("active-voice-task", "继续检查")
+    assert received.wait(2.0)
+    runner.cancel()
+    runner.close()
