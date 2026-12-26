@@ -258,9 +258,12 @@ class CompanionRuntimeWorker:
             if self._task is not None:
                 task = self._task
                 task["state"] = "interrupted"
+                task["interrupt_reason"] = "worker_shutdown"
+                self.journal.update(task)
                 self._tasks.append(task)
                 self._task = None
         self.brain.close()
+        self.journal.close()
         self._write({"version": PROTOCOL_VERSION, "event": "runtime.closed", "data": {}})
 
 
