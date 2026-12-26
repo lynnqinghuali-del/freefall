@@ -1,6 +1,7 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { createVoiceHandoff } from "./voice_handoff.js";
 
 const app = document.querySelector("#app");
 
@@ -433,49 +434,32 @@ voiceToggle.addEventListener("change", async () => {
 let lastVoiceError = "";
 let lastVoiceErrorCode = "";
 let voiceShutdownRequested = false;
-// Render actual worker state and transcripts; a saved preference is not proof of listening.
-async function submitVoiceTranscript(text) {
-  const transcript = String(text || "").trim();
-  if (!transcript) return;
-  let startedTaskId = null;
-  try {
-    const normalized = transcript.replace(/[，。！？、,.!?\s]/g, "").replace(/^小深/, "");
-    const stopPhrases = new Set(["停止", "停下", "停止任务", "停止当前任务", "取消任务", "停止执行", "立即停止"]);
-    if (activeTaskId && stopPhrases.has(normalized)) {
-      const taskId = activeTaskId;
-      await invoke("set_runtime_task", { taskId, title: "", action: "interrupt" });
-      activeTaskId = null;
-      document.querySelector("#send").disabled = false;
-      document.querySelector("#cancel-task").disabled = true;
-      voiceDescription.textContent = "已收到语音停止指令，正在停止当前 Brain 任务。";
-      return;
-    }
-    if (activeTaskId) {
-      await invoke("set_runtime_task", {
-        taskId: activeTaskId,
-        title: transcript,
-        action: "followup"
-      });
-      voiceDescription.textContent = "语音补充已加入当前 Brain 任务：" + transcript;
-      return;
-    }
-    const taskId = "voice-" + Date.now().toString(36);
-    startedTaskId = taskId;
-    activeTaskId = taskId;
+
+// Serialize early intent and final transcript events. VoicePipeline may emit an
+// actionable partial first, then the final correction milliseconds later.
+const voiceHandoff = createVoiceHandoff({
+  invoke,
+  getActiveTaskId: () => activeTaskId,
+  setActiveTaskId: (taskId) => { activeTaskId = taskId; },
+  onTaskStarted: (taskId, text) => {
     document.querySelector("#send").disabled = true;
-    await invoke("set_runtime_task", { taskId, title: transcript, action: "start" });
-    taskState.textContent = transcript;
-    taskDetail.textContent = "语音请求已提交给 Freefall Brain，正在初始化安全预览…";
+    taskState.textContent = text;
+    taskDetail.textContent = "语音意图已提前提交给 Freefall Brain，正在初始化安全预览…";
     document.querySelector("#cancel-task").disabled = activeTaskId !== taskId;
-  } catch (error) {
-    if (startedTaskId && activeTaskId === startedTaskId) {
-      activeTaskId = null;
+  },
+  onTaskStopped: () => {
+    document.querySelector("#send").disabled = false;
+    document.querySelector("#cancel-task").disabled = true;
+  },
+  onStatus: (message) => { voiceDescription.textContent = message; },
+  onError: (error) => {
+    voiceDescription.textContent = "语音已识别，但提交给 Brain 失败：" + String(error);
+    if (!activeTaskId) {
       document.querySelector("#send").disabled = false;
       document.querySelector("#cancel-task").disabled = true;
     }
-    voiceDescription.textContent = "语音已识别，但提交给 Brain 失败：" + String(error);
   }
-}
+});
 
 const voiceWorkerListenerReady = listen("xiaoshen://voice-worker", (event) => {
   const message = event.payload || {};
@@ -512,12 +496,12 @@ const voiceWorkerListenerReady = listen("xiaoshen://voice-worker", (event) => {
       "ASR：" + fmt(message.stt) + " · 意图模型：" + fmt(message.decider) + fallback +
       " · 主模型：" + fmt(message.planner);
   } else if (message.event === "intent") {
-    // VoicePipeline's decider only checks whether speech is addressed to
-    // XiaoShen and complete enough to accept. It is not the task planner.
-    voiceDescription.textContent = "语音意图初筛通过（尚未进入任务规划）：" + message.text;
+    // The intent decider has confirmed an actionable, addressed utterance.
+    // Start/follow up the Brain immediately; the final transcript will correct it.
+    voiceHandoff.handleIntent(message.text);
   } else if (message.event === "transcript") {
     voiceDescription.textContent = (message.final ? "识别结果：" : "正在识别：") + message.text;
-    if (message.final) submitVoiceTranscript(message.text);
+    if (message.final) voiceHandoff.handleFinal(message.text);
   } else if (message.event === "stopped") {
     voiceShutdownRequested = true;
     voiceToggle.checked = false;
