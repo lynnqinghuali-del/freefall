@@ -123,8 +123,8 @@ class CompanionRuntimeWorker:
                     self._task["permission_generation"] = snapshot.generation
                     self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
                 if snapshot.mode == "preview":
-                    cleanup_errors = asyncio.run(self.session.stop_execution())
                     self._interrupt_current_task("permission_preview")
+                    cleanup_errors = asyncio.run(self.session.stop_execution())
                     self.events.publish(
                         "runtime.stop_requested",
                         reason="permission_preview",
@@ -142,8 +142,8 @@ class CompanionRuntimeWorker:
                 if set(value) != {"version", "command"}:
                     raise CompanionProtocolError("unknown_field")
                 snapshot = self.permissions.revoke()
-                cleanup_errors = asyncio.run(self.session.stop_execution())
                 self._interrupt_current_task("permission_revoked")
+                cleanup_errors = asyncio.run(self.session.stop_execution())
                 self.events.publish("permission.changed", mode=snapshot.mode,
                     scope=snapshot.scope, granted=False, generation=snapshot.generation)
                 self.events.publish("runtime.stop_requested", reason="permission_revoked",
@@ -187,13 +187,14 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("unknown_field")
                 if not isinstance(task_id, str) or self._task is None or self._task["task_id"] != task_id:
                     raise CompanionProtocolError("task_not_current")
+                task = self._task
+                task["state"] = "completed" if command == "task_complete" else "interrupted"
+                self._tasks.append(task)
+                self._tasks = self._tasks[-100:]
+                self._task = None
+                self.events.publish("task.state", task=task, recent_count=len(self._tasks))
                 if command == "task_interrupt":
                     self.brain.cancel()
-                self._task["state"] = "completed" if command == "task_complete" else "interrupted"
-                self._tasks.append(self._task)
-                self._tasks = self._tasks[-100:]
-                self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
-                self._task = None
             elif command == "approval_response":
                 parsed = CompanionCommand.parse(raw)
                 resolved = self.approvals.resolve(parsed.request_id, parsed.approved)
