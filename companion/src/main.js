@@ -383,7 +383,7 @@ async function submitVoiceTranscript(text) {
   if (!transcript) return;
   let startedTaskId = null;
   try {
-    const normalized = transcript.replace(/[，。！？、,.!?\\s]/g, "").replace(/^小深/, "");
+    const normalized = transcript.replace(/[，。！？、,.!?\s]/g, "").replace(/^小深/, "");
     const stopPhrases = new Set(["停止", "停下", "停止任务", "停止当前任务", "取消任务", "停止执行", "立即停止"]);
     if (activeTaskId && stopPhrases.has(normalized)) {
       const taskId = activeTaskId;
