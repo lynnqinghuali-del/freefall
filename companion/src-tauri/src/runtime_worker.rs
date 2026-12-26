@@ -326,7 +326,7 @@ pub fn set_runtime_task(
     }
 
     let command = match action.as_str() {
-        "start" if !title.trim().is_empty() && title.len() <= 512 => {
+        "start" if !title.trim().is_empty() && title.len() <= 8000 => {
             json!({
                 "version": 1,
                 "command": "task_start",
