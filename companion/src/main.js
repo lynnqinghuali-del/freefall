@@ -67,6 +67,12 @@ app.innerHTML = `
       <div class="empty-state"><div class="empty-icon">⌘</div><strong>等待提交任务</strong><p>Runtime 已连接。提交任务后，Brain 将读取屏幕并生成只读执行预览。</p></div>
     </section>
 
+    <section id="recovery-panel" class="panel recovery-panel" hidden>
+      <div class="section-heading"><div><span class="eyebrow">TASK RECOVERY</span><h2>可恢复任务</h2></div><span class="state-pill">需重新检查屏幕</span></div>
+      <p class="voice-description">恢复不会重放旧操作。小深会先重新观察当前屏幕，再核对历史进度。</p>
+      <div id="recovery-list" class="recovery-list"></div>
+    </section>
+
     <section class="quick-links">
       <div class="quick-card"><span class="quick-icon">◷</span><strong>任务历史</strong><small>后续接入</small></div>
       <div class="quick-card"><span class="quick-icon">◇</span><strong>模型管理</strong><small>后续接入</small></div>
@@ -149,6 +155,46 @@ const taskState = document.querySelector(".empty-state strong");
 const taskDetail = document.querySelector(".empty-state p");
 let activeTaskId = null;
 const historyCard = document.querySelector(".quick-card");
+const recoveryPanel = document.querySelector("#recovery-panel");
+const recoveryList = document.querySelector("#recovery-list");
+let recoverableTasks = [];
+
+function renderRecoverableTasks(tasks) {
+  recoverableTasks = Array.isArray(tasks) ? tasks.slice(0, 10) : [];
+  recoveryList.replaceChildren();
+  recoveryPanel.hidden = recoverableTasks.length === 0;
+  for (const task of recoverableTasks) {
+    const row = document.createElement("div");
+    row.className = "recovery-item";
+    const details = document.createElement("div");
+    details.className = "recovery-details";
+    const title = document.createElement("strong");
+    title.textContent = task.title || "未命名任务";
+    const summary = document.createElement("small");
+    summary.textContent = task.summary || ("中断原因：" + (task.interrupt_reason || "未知"));
+    details.append(title, summary);
+    const resume = document.createElement("button");
+    resume.type = "button";
+    resume.textContent = "重新检查并恢复";
+    resume.addEventListener("click", async () => {
+      resume.disabled = true;
+      try {
+        await invoke("set_runtime_task", { taskId: task.task_id, title: "", action: "resume" });
+        activeTaskId = task.task_id;
+        document.querySelector("#send").disabled = true;
+        document.querySelector("#cancel-task").disabled = false;
+        taskState.textContent = task.title || "恢复任务";
+        taskDetail.textContent = "正在重新观察当前屏幕，并核对历史进度；不会盲目重复旧操作。";
+        renderRecoverableTasks(recoverableTasks.filter(item => item.task_id !== task.task_id));
+      } catch (error) {
+        summary.textContent = "恢复请求失败：" + String(error);
+        resume.disabled = false;
+      }
+    });
+    row.append(details, resume);
+    recoveryList.append(row);
+  }
+}
 
 const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) => {
   const message = event.payload || {};
@@ -163,6 +209,7 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     activeTaskId = data.task?.task_id || null;
     document.querySelector("#send").disabled = Boolean(activeTaskId);
     document.querySelector("#cancel-task").disabled = !activeTaskId;
+    renderRecoverableTasks(data.recoverable_tasks);
     const durableCount = data.durable_recent_tasks?.length || 0;
     const recoverableCount = data.recoverable_tasks?.length || 0;
     historyCard.querySelector("small").textContent = durableCount
@@ -192,6 +239,12 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
       document.querySelector("#send").disabled = false;
       document.querySelector("#cancel-task").disabled = true;
       activeTaskId = null;
+      const task = data.task;
+      if (["interrupted", "error", "timeout", "max_turns", "stuck", "unverified"].includes(task.state)) {
+        renderRecoverableTasks([task, ...recoverableTasks.filter(item => item.task_id !== task.task_id)]);
+      } else {
+        renderRecoverableTasks(recoverableTasks.filter(item => item.task_id !== task.task_id));
+      }
     }
     if (Number.isInteger(data.recent_count)) {
       historyCard.querySelector("small").textContent = "当前会话 " + data.recent_count + " 条记录";
