@@ -244,9 +244,6 @@ class CompanionBrainHost:
         if killswitch is None or not callable(getattr(brain, "interrupt", None)):
             return
         factory = self._input_monitor_factory
-        if factory is None:
-            from ..act.interrupt import UserInputMonitor
-            factory = UserInputMonitor
 
         def on_user_input(kind, keycode=None, at=None):
             with self._lock:
@@ -274,6 +271,9 @@ class CompanionBrainHost:
             )
 
         try:
+            if factory is None:
+                from ..act.interrupt import UserInputMonitor
+                factory = UserInputMonitor
             monitor = factory(
                 killswitch,
                 on_user_input=on_user_input,

@@ -236,10 +236,7 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
       : "用户接管监控未能启动；当前仍为安全预览模式。" +
         (data.error ? " 原因：" + data.error : "");
   } else if (message.event === "runtime.kill_switch") {
-    taskDetail.textContent = "已触发紧急停止（Esc 连按两次）。当前任务已请求中断。";
-    document.querySelector("#send").disabled = false;
-    document.querySelector("#cancel-task").disabled = true;
-    activeTaskId = null;
+    taskDetail.textContent = "已触发紧急停止（Esc 连按两次）。正在等待当前任务确认中断。";
   } else if (message.event === "task.state") {
     if (data.task?.task_id) activeTaskId = data.task.task_id;
     taskState.textContent = data.task?.title || "当前没有活动任务";
