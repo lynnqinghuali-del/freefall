@@ -233,7 +233,7 @@ document.querySelector("#send").addEventListener("click", async () => {
     await invoke("set_runtime_task", { taskId, title, action: "start" });
     taskState.textContent = title;
     taskDetail.textContent = "任务已提交给 Freefall Brain，正在初始化安全预览…";
-    cancel.disabled = false;
+    cancel.disabled = activeTaskId !== taskId;
   } catch (error) {
     taskDetail.textContent = "任务提交失败：" + String(error);
     button.disabled = false;
