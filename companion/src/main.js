@@ -158,7 +158,11 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     status.textContent = data.detail || "Runtime Worker 已连接；Brain 安全预览已就绪。";
     statePill.textContent = data.desktop_control_enabled ? "执行适配器已启用" : "Brain 安全预览";
     taskState.textContent = data.task?.title || "Runtime Worker 已连接";
-    taskDetail.textContent = data.detail || "Brain 将先观察屏幕并生成安全预览，不会执行鼠标或键盘输入。";
+    taskDetail.textContent = data.task?.summary || data.detail ||
+      "Brain 将先观察屏幕并生成安全预览，不会执行鼠标或键盘输入。";
+    activeTaskId = data.task?.task_id || null;
+    document.querySelector("#send").disabled = Boolean(activeTaskId);
+    document.querySelector("#cancel-task").disabled = !activeTaskId;
     historyCard.querySelector("small").textContent =
       data.recent_tasks?.length ? "当前会话 " + data.recent_tasks.length + " 条记录" : "暂无任务记录";
     if (data.permission) {
@@ -210,8 +214,8 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     if (data.error === "task_not_current" || data.error === "brain_followup_not_ready") {
       voiceDescription.textContent = "语音补充未能加入当前任务；请重新说出完整任务。";
     }
-    document.querySelector("#send").disabled = false;
-    document.querySelector("#cancel-task").disabled = true;
+    document.querySelector("#send").disabled = !activeTaskId;
+    document.querySelector("#cancel-task").disabled = !activeTaskId;
   }
 }).catch(() => {});
 
