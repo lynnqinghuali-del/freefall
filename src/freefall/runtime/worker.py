@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -31,8 +32,9 @@ class CompanionRuntimeWorker:
         self.session = RuntimeSession()
         self.host.attach(self.session)
         self.brain = CompanionBrainHost(self.host, self.session)
+        data_dir = Path(os.environ.get("FREEFALL_DATA_DIR", str(Path.home() / ".freefall")))
         self.journal = CompanionTaskJournal(
-            journal_path if journal_path is not None else Path.home() / ".freefall" / "companion_tasks.sqlite3"
+            journal_path if journal_path is not None else data_dir / "companion_tasks.sqlite3"
         )
         self._write_lock = threading.Lock()
         self._sequence = 0
@@ -109,8 +111,14 @@ class CompanionRuntimeWorker:
                 },
                 "task": current_task,
                 "recent_tasks": recent_tasks,
-                "durable_recent_tasks": self.journal.recent(20),
-                "recoverable_tasks": self.journal.recoverable(20),
+                "durable_recent_tasks": [
+                    {**task, "title": task["title"][:500], "summary": task["summary"][:500]}
+                    for task in self.journal.recent(10)
+                ],
+                "recoverable_tasks": [
+                    {**task, "title": task["title"][:500], "summary": task["summary"][:500]}
+                    for task in self.journal.recoverable(10)
+                ],
                 "detail": "Runtime Worker 已连接；Brain 将以安全预览模式分析屏幕，不会注入鼠标或键盘。",
             },
         }
