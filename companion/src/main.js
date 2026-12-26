@@ -362,6 +362,31 @@ let lastVoiceError = "";
 let lastVoiceErrorCode = "";
 let voiceShutdownRequested = false;
 // Render actual worker state and transcripts; a saved preference is not proof of listening.
+async function submitVoiceTranscript(text) {
+  const transcript = String(text || "").trim();
+  if (!transcript) return;
+  try {
+    if (activeTaskId) {
+      await invoke("set_runtime_task", {
+        taskId: activeTaskId,
+        title: transcript,
+        action: "followup"
+      });
+      voiceDescription.textContent = "语音补充已加入当前 Brain 任务：" + transcript;
+      return;
+    }
+    const taskId = "voice-" + Date.now().toString(36);
+    activeTaskId = taskId;
+    document.querySelector("#send").disabled = true;
+    await invoke("set_runtime_task", { taskId, title: transcript, action: "start" });
+    taskState.textContent = transcript;
+    taskDetail.textContent = "语音请求已提交给 Freefall Brain，正在初始化安全预览…";
+    document.querySelector("#cancel-task").disabled = activeTaskId !== taskId;
+  } catch (error) {
+    voiceDescription.textContent = "语音已识别，但提交给 Brain 失败：" + String(error);
+  }
+}
+
 const voiceWorkerListenerReady = listen("xiaoshen://voice-worker", (event) => {
   const message = event.payload || {};
   if (message.event === "state") {
@@ -402,6 +427,7 @@ const voiceWorkerListenerReady = listen("xiaoshen://voice-worker", (event) => {
     voiceDescription.textContent = "语音意图初筛通过（尚未进入任务规划）：" + message.text;
   } else if (message.event === "transcript") {
     voiceDescription.textContent = (message.final ? "识别结果：" : "正在识别：") + message.text;
+    if (message.final) submitVoiceTranscript(message.text);
   } else if (message.event === "stopped") {
     voiceShutdownRequested = true;
     voiceToggle.checked = false;
