@@ -85,6 +85,25 @@ class CompanionTaskJournal:
                  max(0, int(commands or 0)), permission_mode, now, task_id),
             )
 
+    def prepare_resume(self, task_id: str) -> dict[str, Any] | None:
+        """Move a recoverable task back to queued without discarding its checkpoint."""
+        now = time.time()
+        allowed = ("interrupted", "error", "timeout", "max_turns", "stuck", "unverified")
+        with self._lock, self.db:
+            row = self.db.execute(
+                "SELECT * FROM companion_tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            if row is None or row["state"] not in allowed:
+                return None
+            self.db.execute(
+                "UPDATE companion_tasks SET state='queued',interrupt_reason='',updated=? WHERE task_id=?",
+                (now, task_id),
+            )
+            updated = self.db.execute(
+                "SELECT * FROM companion_tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            return dict(updated) if updated else None
+
     def get(self, task_id: str) -> dict[str, Any] | None:
         with self._lock:
             row = self.db.execute(
