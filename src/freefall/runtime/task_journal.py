@@ -51,7 +51,7 @@ class CompanionTaskJournal:
 
     def start(self, task_id: str, title: str, permission_mode: str = "preview") -> None:
         now = time.time()
-        with self.db:
+        with self._lock, self.db:
             self.db.execute(
                 """INSERT INTO companion_tasks
                    (task_id,title,state,summary,interrupt_reason,turns,commands,permission_mode,created,updated)
@@ -73,7 +73,7 @@ class CompanionTaskJournal:
         turns = task.get("turns", 0)
         commands = task.get("commands", 0)
         permission_mode = str(task.get("permission_mode") or "preview")[:40]
-        with self.db:
+        with self._lock, self.db:
             self.db.execute(
                 """UPDATE companion_tasks
                    SET state=?, summary=CASE WHEN ?='' THEN summary ELSE ? END,
