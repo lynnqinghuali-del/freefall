@@ -227,6 +227,27 @@ def test_worker_resumes_only_recoverable_tasks_with_fresh_screen_reconciliation(
         worker.close()
 
 
+def test_worker_persists_brain_completion_metrics(tmp_path):
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = worker_with_fake_brain(tmp_path / "companion_tasks.sqlite3")
+        worker.handle(command("task_start", task_id="metrics-task", title="查看窗口"))
+        worker.events.publish(
+            "brain.completed",
+            task_id="metrics-task",
+            status="done",
+            turns=4,
+            commands=3,
+            summary="已完成窗口检查。",
+        )
+        record = worker.journal.get("metrics-task")
+        assert record["state"] == "done"
+        assert record["turns"] == 4
+        assert record["commands"] == 3
+        assert record["summary"] == "已完成窗口检查。"
+        worker.close()
+
+
 def test_worker_rejects_resume_for_completed_or_unknown_task(tmp_path):
     output = io.StringIO()
     with redirect_stdout(output):
