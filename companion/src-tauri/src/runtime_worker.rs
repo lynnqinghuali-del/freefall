@@ -339,6 +339,11 @@ pub fn set_runtime_task(
             "command": "task_complete",
             "task_id": task_id
         }),
+        "resume" => json!({
+            "version": 1,
+            "command": "task_resume",
+            "task_id": task_id
+        }),
         "interrupt" => json!({
             "version": 1,
             "command": "task_interrupt",
