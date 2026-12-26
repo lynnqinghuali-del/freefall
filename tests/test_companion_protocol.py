@@ -96,3 +96,13 @@ def test_parse_revoke_and_task_lifecycle_commands():
 def test_rejects_invalid_task_lifecycle_commands(raw):
     with pytest.raises(CompanionProtocolError):
         CompanionCommand.parse(raw)
+
+
+
+def test_parse_guarded_task_resume_command():
+    resume = CompanionCommand.parse('{"version":1,"command":"task_resume","task_id":"recover-1"}')
+    assert resume.command == "task_resume"
+    assert resume.task_id == "recover-1"
+
+    with pytest.raises(CompanionProtocolError):
+        CompanionCommand.parse('{"version":1,"command":"task_resume","task_id":"recover-1","title":"unexpected"}')
