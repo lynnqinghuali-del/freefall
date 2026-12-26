@@ -24,8 +24,8 @@ def worker_with_fake_brain(journal_path=None):
     class FakeBrain:
         busy = False
 
-        def submit(self, task_id, text, *, initial_utterances=None):
-            self.last_initial_utterances = initial_utterances or []
+        def submit(self, task_id, text, *, initial_context=None):
+            self.last_initial_context = initial_context
             return True
 
         def add_utterance(self, task_id, text):
@@ -216,7 +216,7 @@ def test_worker_resumes_only_recoverable_tasks_with_fresh_screen_reconciliation(
         assert task["task_id"] == "recover-me"
         assert task["resuming"] is True
         assert task["state"] == "queued"
-        context = worker.brain.last_initial_utterances[0]
+        context = worker.brain.last_initial_context
         assert "capture and inspect the current screen" in context
         assert "Do not blindly repeat prior actions." in context
         assert "此前已检查窗口标题" in context
