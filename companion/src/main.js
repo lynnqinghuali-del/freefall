@@ -306,9 +306,14 @@ const voiceWorkerListenerReady = listen("xiaoshen://voice-worker", (event) => {
       lastVoiceErrorCode = "";
       voiceShutdownRequested = false;
     }
-    voiceToggle.checked = active;
+    // An error stops microphone capture, not the worker process. Keep the
+    // switch ON while that process is alive so the user can still turn it OFF
+    // and send the stop command. A pending user stop always wins this race.
+    voiceToggle.checked = message.state === "error"
+      ? !voiceShutdownRequested
+      : active;
     voiceLabel.textContent = message.state === "error"
-      ? "启动失败"
+      ? (voiceShutdownRequested ? "正在停止" : "启动失败 · 可停止")
       : message.state === "listening" ? "正在监听" : active ? "启动中" : "关闭";
     if (message.state !== "error" || !lastVoiceErrorCode) {
       voiceEngineStatus.textContent = "语音服务：" + message.state;
@@ -341,8 +346,10 @@ const voiceWorkerListenerReady = listen("xiaoshen://voice-worker", (event) => {
   } else if (message.event === "error") {
     lastVoiceError = message.message || "语音服务异常";
     lastVoiceErrorCode = message.code || "";
-    voiceToggle.checked = false;
-    voiceLabel.textContent = "启动失败";
+    // The failed capture task has ended, but the long-lived Python worker
+    // is still available for an explicit stop/retry. Keep OFF actionable.
+    voiceToggle.checked = !voiceShutdownRequested;
+    voiceLabel.textContent = voiceShutdownRequested ? "正在停止" : "启动失败 · 可停止";
     voiceEngineStatus.textContent = message.code === "microphone_init_failed"
       ? "语音服务：麦克风初始化失败"
       : message.code === "stt_key_missing"
