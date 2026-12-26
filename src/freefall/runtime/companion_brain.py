@@ -35,16 +35,32 @@ class CompanionBrainHost:
         self._pending_task_id: str | None = None
         self._pending_utterances: list[str] = []
         self._pending_context: str | None = None
+        self._pending_fresh_frame_after_seq: int | None = None
+        self._pending_read_only_first_turns = 0
 
     @property
     def busy(self) -> bool:
         with self._lock:
             return self._thread is not None and self._thread.is_alive()
 
-    def submit(self, task_id: str, text: str, *, initial_context: str | None = None) -> bool:
+    def submit(
+        self,
+        task_id: str,
+        text: str,
+        *,
+        initial_context: str | None = None,
+        fresh_frame_after_seq: int | None = None,
+        read_only_first_turns: int = 0,
+    ) -> bool:
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
             return False
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            return False
+        if fresh_frame_after_seq is not None and (
+            type(fresh_frame_after_seq) is not int or fresh_frame_after_seq < 0
+        ):
+            return False
+        if type(read_only_first_turns) is not int or not 0 <= read_only_first_turns <= 3:
             return False
         with self._lock:
             if self._closed or (self._thread is not None and self._thread.is_alive()):
@@ -57,6 +73,8 @@ class CompanionBrainHost:
                 if isinstance(initial_context, str) and initial_context.strip()
                 else None
             )
+            self._pending_fresh_frame_after_seq = fresh_frame_after_seq
+            self._pending_read_only_first_turns = read_only_first_turns
             self._thread = threading.Thread(
                 target=self._thread_main,
                 args=(task_id, text.strip()),
@@ -226,10 +244,33 @@ class CompanionBrainHost:
                 self._pending_utterances.clear()
                 pending_context = self._pending_context
                 self._pending_context = None
+                fresh_frame_after_seq = self._pending_fresh_frame_after_seq
+                read_only_first_turns = self._pending_read_only_first_turns
             for utterance in pending_utterances:
                 brain.add_utterance(utterance)
             if pending_context:
                 brain.feedback.append(pending_context)
+            if read_only_first_turns:
+                brain_config = getattr(brain, "cfg", None)
+                if brain_config is None:
+                    raise RuntimeError("resume_read_only_gate_unavailable")
+                brain_config.read_only_first_turns = read_only_first_turns
+            if fresh_frame_after_seq is not None:
+                capture = self.session.capture
+                ring = getattr(capture, "ring", None)
+                if ring is None:
+                    raise RuntimeError("resume_screen_capture_unavailable")
+                fresh_frame = await ring.wait_for(
+                    lambda frame: frame.seq > fresh_frame_after_seq,
+                    timeout=5.0,
+                )
+                if fresh_frame is None:
+                    raise RuntimeError("resume_fresh_screen_timeout")
+                self.host.events.publish(
+                    "task.resume_screen_ready",
+                    task_id=task_id,
+                    frame_seq=fresh_frame.seq,
+                )
             with self._lock:
                 cancel_requested = self._cancel_requested or self._closed
             if cancel_requested:
@@ -286,6 +327,8 @@ class CompanionBrainHost:
                     self._pending_task_id = None
                     self._pending_utterances.clear()
                     self._pending_context = None
+                    self._pending_fresh_frame_after_seq = None
+                    self._pending_read_only_first_turns = 0
 
     def _thread_main(self, task_id: str, text: str) -> None:
         try:
