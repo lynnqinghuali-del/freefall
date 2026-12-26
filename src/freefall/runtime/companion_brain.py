@@ -264,10 +264,24 @@ class CompanionBrainHost:
                 return
 
         def on_kill():
+            # Wake a Brain blocked in an async wait as well as tripping the
+            # shared KillSwitch (which the Executor checks before each action).
+            with self._lock:
+                active_brain = self._active_brain
+                active_loop = self._active_loop
+                task_id = self._active_task_id
+            if active_brain is not None and active_loop is not None and active_loop.is_running():
+                try:
+                    active_loop.call_soon_threadsafe(
+                        active_brain.interrupt,
+                        "kill switch: Esc pressed twice",
+                    )
+                except RuntimeError:
+                    pass
             self.host.events.publish(
                 "runtime.kill_switch",
                 reason="Esc pressed twice",
-                task_id=self._active_task_id,
+                task_id=task_id,
             )
 
         try:

@@ -421,8 +421,10 @@ def test_companion_brain_host_routes_real_user_input_to_active_brain_and_closes_
     assert monitor.stopped
 
 
-def test_companion_brain_host_emits_kill_switch_event_from_monitor():
+def test_companion_brain_host_emits_kill_switch_event_and_interrupts_brain():
     started = threading.Event()
+    interrupted = threading.Event()
+    observed = {}
     events = []
     host = build_host_runtime(SessionClock(), permission_mode="preview")
 
@@ -443,8 +445,9 @@ def test_companion_brain_host_emits_kill_switch_event_from_monitor():
     class FakeBrain:
         killswitch = object()
 
-        def interrupt(self, *_args):
-            pass
+        def interrupt(self, reason, *_args):
+            observed["reason"] = reason
+            interrupted.set()
 
         async def run(self, _text):
             started.set()
@@ -456,6 +459,8 @@ def test_companion_brain_host_emits_kill_switch_event_from_monitor():
     assert runner.submit("kill-switch-task", "检查屏幕")
     assert started.wait(2.0)
     runner.session.monitor.on_kill()
+    assert interrupted.wait(2.0)
+    assert observed["reason"] == "kill switch: Esc pressed twice"
     assert any(
         event.type == "runtime.kill_switch"
         and event.data.get("reason") == "Esc pressed twice"
