@@ -23,6 +23,7 @@ class CompanionBrainHost:
         self.session = session or RuntimeSession()
         self.host.attach(self.session)
         self._lock = threading.RLock()
+        self._build_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._closed = False
         self._cancel_requested = False
@@ -96,6 +97,15 @@ class CompanionBrainHost:
         self.host.events.publish("brain.log", message=message[:1000])
 
     def _build_brain_factory(self):
+        # Serialize lazy startup against shutdown. If close wins, no resources
+        # may be created after RuntimeSession has already been closed.
+        with self._build_lock:
+            with self._lock:
+                if self._closed or self.session.closed:
+                    raise RuntimeError("runtime_session_closed")
+            return self._build_brain_factory_locked()
+
+    def _build_brain_factory_locked(self):
         if self._brain_factory is not None:
             return self._brain_factory
 
@@ -296,6 +306,10 @@ class CompanionBrainHost:
             self._closed = True
             self._cancel_requested = True
             thread = self._thread
+        # Wait for any in-progress synchronous model/capture construction to
+        # finish attaching resources before RuntimeSession closes them.
+        with self._build_lock:
+            pass
         try:
             asyncio.run(self.session.close())
         except Exception:
