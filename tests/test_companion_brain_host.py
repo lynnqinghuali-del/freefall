@@ -91,8 +91,6 @@ def test_resume_waits_for_post_request_frame_and_sets_read_only_turn():
         "read_only_first_turns": 1,
         "task_text": "恢复任务",
     }
-    events = []
-    runner.host.events.subscribe(events.append)
     runner.close()
 
 
