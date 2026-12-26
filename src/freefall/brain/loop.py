@@ -102,6 +102,8 @@ DONE_RETRY_MAX_WAIT_S = 5.0
 # What the model is told after the client rejected one of its own lines: the
 # line did not run, and it was not the user who stopped it.
 REJECTED_FEEDBACK = "Your last line was rejected and did not run; re-check the screen before acting."
+# A resumed task gets one hard-enforced, read-only reconciliation turn on a fresh frame.
+RESUME_OBSERVATION_VERBS = frozenset({"inspect", "say", "wait", "done", "release"})
 # The CLI input monitor's interrupt for a key the user pressed. While a
 # terminal confirmation is open it is the user's answer, not a takeover.
 # The Return (or keypad Enter) that closed the prompt can reach the monitor's
@@ -342,6 +344,9 @@ class BrainConfig:
     # the system, reach another app or copy the whole screen. Refused here
     # like Background's, with the rest of that turn.
     private_drive: bool = False
+    # Hard-enforced read-only turns used when reconciling an interrupted task.
+    # The first turn sees a fresh frame and may inspect/ask/report, but cannot act.
+    read_only_first_turns: int = 0
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -1120,6 +1125,10 @@ class Brain:
         self.print(f"target -> {answers[0].choice}{where}")
 
     # ---------------------------------------------------------------- dispatch
+    def _read_only_first_turn(self) -> bool:
+        """Whether this turn is a hard-gated, read-only resume reconciliation turn."""
+        return 0 < self._turn_no <= self.cfg.read_only_first_turns
+
     def refuses(self, cmd: Command) -> bool:
         """Guide mode never acts: True for every line it does not allow.
         Background and Private Drive: True for system shortcuts (in Private
@@ -1131,6 +1140,8 @@ class Brain:
         left down."""
         if self._refused_turn and not self.cfg.guide and self._lets_go(cmd):
             return False
+        if self._read_only_first_turn() and cmd.verb not in RESUME_OBSERVATION_VERBS:
+            return True
         held = self.gate.held_keys()
         if (
             self.cfg.background
@@ -1182,6 +1193,18 @@ class Brain:
         timing.dispatched_t = self.clock.now()
         timing.extra["verdict"] = "deny"
         if not self.cfg.guide:
+            if self._read_only_first_turn():
+                self._refused_turn = True
+                self.confirmed.append(f"{cmd.as_written} (refused: resume reconciliation is read-only)")
+                self.feedback.append(
+                    "This is the mandatory read-only reconciliation turn for a resumed task. "
+                    "No desktop action ran. Only inspect, say, wait, done or release are allowed; "
+                    "review the fresh screen before any action in a later turn."
+                )
+                self.print(f"  REFUSED {cmd.raw}: resume reconciliation is read-only")
+                self._log("resume_observation_refused", line=cmd.raw, turn=self._turn_no)
+                self._finish_timing(timing)
+                return
             # Background: never a `done` from a turn whose plan could not run.
             if self._refused_turn:
                 self.confirmed.append(f"{cmd.as_written} (skipped: an earlier line was refused)")
@@ -2614,6 +2637,14 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        if turn <= self.cfg.read_only_first_turns:
+            prompt += (
+                "\\nRESUME RECONCILIATION GATE (ENFORCED BY THE RUNTIME): this is a read-only turn. "
+                "Inspect the fresh screenshot and use inspect for a zoom if needed. You may only use "
+                "inspect, say, wait, done or release in this turn. Do not click, type, press, open, "
+                "copy, draw, or otherwise change the desktop. Any other command will be rejected. "
+                "The original task may continue only in a later turn after this fresh-screen review."
+            )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
@@ -2673,7 +2704,11 @@ class Brain:
         assessments = []
         # A task's first turn: its first press guessed from the table, and
         # that line's risk question asked while the planner writes.
-        prefetched = turn == 1 and self._prefetch_first_press(frame, table)
+        prefetched = (
+            turn == 1
+            and not self._read_only_first_turn()
+            and self._prefetch_first_press(frame, table)
+        )
         disp_task = asyncio.create_task(dispatcher())
         replan_task = None
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
