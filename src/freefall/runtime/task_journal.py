@@ -95,14 +95,12 @@ class CompanionTaskJournal:
             ).fetchone()
             if row is None or row["state"] not in allowed:
                 return None
+            checkpoint = dict(row)
             self.db.execute(
                 "UPDATE companion_tasks SET state='queued',interrupt_reason='',updated=? WHERE task_id=?",
                 (now, task_id),
             )
-            updated = self.db.execute(
-                "SELECT * FROM companion_tasks WHERE task_id=?", (task_id,)
-            ).fetchone()
-            return dict(updated) if updated else None
+            return checkpoint
 
     def get(self, task_id: str) -> dict[str, Any] | None:
         with self._lock:
