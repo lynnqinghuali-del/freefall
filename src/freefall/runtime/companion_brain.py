@@ -52,7 +52,11 @@ class CompanionBrainHost:
             self._cancel_requested = False
             self._pending_task_id = task_id
             self._pending_utterances = []
-            self._pending_context = initial_context.strip()[:4000] if isinstance(initial_context, str) and initial_context.strip() else None
+            self._pending_context = (
+                initial_context.strip()[:4000]
+                if isinstance(initial_context, str) and initial_context.strip()
+                else None
+            )
             self._thread = threading.Thread(
                 target=self._thread_main,
                 args=(task_id, text.strip()),
