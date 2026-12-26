@@ -147,11 +147,11 @@ class CompanionBrainHost:
 
     async def _run_task(self, task_id: str, text: str) -> None:
         try:
-            factory = self._build_brain_factory()
-            brain = factory()
             current = asyncio.current_task()
             if current is not None:
                 self.session.track_execution_task(current)
+            factory = self._build_brain_factory()
+            brain = factory()
             self.host.events.publish(
                 "task.state",
                 task={"task_id": task_id, "title": text, "state": "planning",
@@ -183,6 +183,11 @@ class CompanionBrainHost:
             )
             raise
         except Exception as exc:
+            self.host.events.publish(
+                "task.state",
+                task={"task_id": task_id, "title": text, "state": "error"},
+                recent_count=0,
+            )
             self.host.events.publish(
                 "runtime.error",
                 error="brain_start_or_run_failed",
