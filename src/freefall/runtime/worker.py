@@ -72,6 +72,14 @@ class CompanionRuntimeWorker:
                             self._tasks = self._tasks[-100:]
                             self._task = None
                     data["recent_count"] = len(self._tasks)
+        if event.type == "brain.completed":
+            self.journal.update({
+                "task_id": data.get("task_id"),
+                "state": data.get("status"),
+                "summary": data.get("summary"),
+                "turns": data.get("turns", 0),
+                "commands": data.get("commands", 0),
+            })
         self._write({
             "version": PROTOCOL_VERSION,
             "event": event.type,
