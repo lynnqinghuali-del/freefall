@@ -10,8 +10,8 @@ def command(name, **fields):
     return json.dumps({"version": 1, "command": name, **fields})
 
 
-def worker_with_fake_brain():
-    worker = CompanionRuntimeWorker()
+def worker_with_fake_brain(journal_path=None):
+    worker = CompanionRuntimeWorker(journal_path=journal_path)
 
     class FakeBrain:
         busy = False
@@ -166,3 +166,22 @@ def test_switching_back_to_preview_interrupts_current_task():
         events = [json.loads(line) for line in output.getvalue().splitlines()]
         assert any(item.get("event") == "runtime.stop_requested" for item in events)
         worker.close()
+
+
+
+def test_worker_snapshot_exposes_durable_and_recoverable_task_history(tmp_path):
+    output = io.StringIO()
+    journal_path = tmp_path / "companion_tasks.sqlite3"
+    with redirect_stdout(output):
+        worker = worker_with_fake_brain(journal_path)
+        assert worker.handle(command("task_start", task_id="persisted-1", title="检查运行状态"))
+        assert worker.snapshot()["data"]["durable_recent_tasks"][0]["task_id"] == "persisted-1"
+        assert worker.handle(command("task_interrupt", task_id="persisted-1"))
+        assert worker.snapshot()["data"]["recoverable_tasks"][0]["task_id"] == "persisted-1"
+        worker.close()
+
+        restarted = worker_with_fake_brain(journal_path)
+        data = restarted.snapshot()["data"]
+        assert data["durable_recent_tasks"][0]["task_id"] == "persisted-1"
+        assert data["recoverable_tasks"][0]["state"] == "interrupted"
+        restarted.close()
