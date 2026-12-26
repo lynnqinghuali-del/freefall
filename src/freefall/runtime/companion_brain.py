@@ -25,6 +25,7 @@ class CompanionBrainHost:
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._closed = False
+        self._cancel_requested = False
         self._brain_factory = None
         self._runtime_models: dict[str, str] = {}
         self._active_brain = None
@@ -46,6 +47,7 @@ class CompanionBrainHost:
         with self._lock:
             if self._closed or (self._thread is not None and self._thread.is_alive()):
                 return False
+            self._cancel_requested = False
             self._pending_task_id = task_id
             self._pending_utterances = []
             self._thread = threading.Thread(
@@ -190,7 +192,15 @@ class CompanionBrainHost:
             current = asyncio.current_task()
             if current is not None:
                 self.session.track_execution_task(current)
+            with self._lock:
+                cancel_requested = self._cancel_requested or self._closed
+            if cancel_requested:
+                raise asyncio.CancelledError
             factory = self._build_brain_factory()
+            with self._lock:
+                cancel_requested = self._cancel_requested or self._closed
+            if cancel_requested:
+                raise asyncio.CancelledError
             brain = factory()
             with self._lock:
                 self._active_brain = brain
@@ -200,6 +210,10 @@ class CompanionBrainHost:
                 self._pending_utterances.clear()
             for utterance in pending_utterances:
                 brain.add_utterance(utterance)
+            with self._lock:
+                cancel_requested = self._cancel_requested or self._closed
+            if cancel_requested:
+                raise asyncio.CancelledError
             self.host.events.publish(
                 "task.state",
                 task={"task_id": task_id, "title": text, "state": "planning",
@@ -260,11 +274,15 @@ class CompanionBrainHost:
         finally:
             with self._lock:
                 self._thread = None
+                if not self._closed:
+                    self._cancel_requested = False
 
     def cancel(self) -> None:
         """Cancel the active Brain task and release any held input."""
         with self._lock:
             active = self._thread is not None and self._thread.is_alive()
+            if active:
+                self._cancel_requested = True
         if active:
             try:
                 asyncio.run(self.session.stop_execution())
@@ -276,6 +294,7 @@ class CompanionBrainHost:
             if self._closed:
                 return
             self._closed = True
+            self._cancel_requested = True
             thread = self._thread
         try:
             asyncio.run(self.session.close())
