@@ -72,6 +72,41 @@ def test_companion_brain_host_cancel_releases_tracked_task():
     runner.close()
 
 
+
+def test_companion_brain_host_queues_voice_followup_during_startup():
+    build_started = threading.Event()
+    release_build = threading.Event()
+    run_started = threading.Event()
+    followup_received = threading.Event()
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+    runner = CompanionBrainHost(host)
+
+    class FakeBrain:
+        def add_utterance(self, text):
+            assert text == "再补充一项要求"
+            followup_received.set()
+
+        async def run(self, _text):
+            run_started.set()
+            await asyncio.Event().wait()
+
+    brain = FakeBrain()
+
+    def build_factory():
+        build_started.set()
+        release_build.wait(2.0)
+        return lambda: brain
+
+    runner._build_brain_factory = build_factory
+    assert runner.submit("voice-task", "帮我查看当前屏幕")
+    assert build_started.wait(2.0)
+    assert runner.add_utterance("voice-task", "再补充一项要求")
+    release_build.set()
+    assert run_started.wait(2.0)
+    assert followup_received.wait(2.0)
+    runner.cancel()
+    runner.close()
+
 def test_companion_brain_host_rejects_invalid_or_oversized_task():
     host, runner = _host_with_fake_brain(lambda _text: _fake_result(_text, threading.Event()))
     assert not runner.submit("", "task")
