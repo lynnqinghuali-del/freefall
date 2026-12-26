@@ -141,7 +141,7 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("unknown_field")
                 if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
                     raise CompanionProtocolError("invalid_task_id")
-                if not isinstance(title, str) or not title.strip() or len(title) > 512:
+                if not isinstance(title, str) or not title.strip() or len(title) > 8000:
                     raise CompanionProtocolError("invalid_task_title")
                 if self._task is not None:
                     self._task["state"] = "interrupted"
