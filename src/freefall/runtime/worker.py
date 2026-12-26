@@ -71,12 +71,13 @@ class CompanionRuntimeWorker:
     def _interrupt_current_task(self, reason: str) -> None:
         if self._task is None:
             return
-        self._task["state"] = "interrupted"
-        self._task["interrupt_reason"] = reason
-        self._tasks.append(self._task)
-        self._tasks = self._tasks[-100:]
-        self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
+        task = self._task
+        task["state"] = "interrupted"
+        task["interrupt_reason"] = reason
         self._task = None
+        self._tasks.append(task)
+        self._tasks = self._tasks[-100:]
+        self.events.publish("task.state", task=task, recent_count=len(self._tasks))
 
     def snapshot(self) -> dict[str, Any]:
         permission = self.permissions.snapshot()
@@ -159,10 +160,11 @@ class CompanionRuntimeWorker:
                 if self.brain.busy:
                     raise CompanionProtocolError("brain_task_already_running")
                 if self._task is not None:
-                    self._task["state"] = "interrupted"
-                    self._tasks.append(self._task)
-                    self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
+                    previous = self._task
+                    previous["state"] = "interrupted"
                     self._task = None
+                    self._tasks.append(previous)
+                    self.events.publish("task.state", task=previous, recent_count=len(self._tasks))
                 permission = self.permissions.snapshot()
                 task = {
                     "task_id": task_id,
