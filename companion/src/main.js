@@ -22,10 +22,10 @@ app.innerHTML = `
 
     <section class="composer panel">
       <label for="task">任务描述</label>
-      <textarea id="task" rows="3" placeholder="例如：打开文件资源管理器，找到今天的工作报告……" disabled></textarea>
+      <textarea id="task" rows="3" placeholder="例如：分析当前屏幕，帮我找到今天的工作报告……"></textarea>
       <div class="composer-footer">
-        <span>当前原型仅验证界面与 Rust 通信，不会操作电脑。</span>
-        <button id="send" disabled>发送任务 <span>→</span></button>
+        <span>当前为安全预览：Brain 可观察屏幕并生成计划，不会注入鼠标或键盘。</span>
+        <div class="composer-actions"><button id="cancel-task" type="button" disabled>停止任务</button><button id="send" type="button">发送任务 <span>→</span></button></div>
       </div>
     </section>
 
@@ -154,10 +154,10 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
   const data = message.data || {};
   if (message.event === "runtime.ready" || message.event === "runtime.snapshot") {
     connection.textContent = data.connected ? "Runtime Worker 已连接" : "Runtime Worker 已断开";
-    status.textContent = data.detail || "Runtime Worker 已连接；桌面执行尚未启用。";
-    statePill.textContent = data.desktop_control_enabled ? "执行适配器已启用" : "安全预览（未接入桌面执行）";
+    status.textContent = data.detail || "Runtime Worker 已连接；Brain 安全预览已就绪。";
+    statePill.textContent = data.desktop_control_enabled ? "执行适配器已启用" : "Brain 安全预览";
     taskState.textContent = data.task?.title || "Runtime Worker 已连接";
-    taskDetail.textContent = data.detail || "当前仅提供权限与任务会话管理，桌面操作尚未启用。";
+    taskDetail.textContent = data.detail || "Brain 将先观察屏幕并生成安全预览，不会执行鼠标或键盘输入。";
     historyCard.querySelector("small").textContent =
       data.recent_tasks?.length ? "当前会话 " + data.recent_tasks.length + " 条记录" : "暂无任务记录";
     if (data.permission) {
@@ -181,8 +181,22 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     if (Number.isInteger(data.recent_count)) {
       historyCard.querySelector("small").textContent = "当前会话 " + data.recent_count + " 条记录";
     }
+  } else if (message.event === "brain.models") {
+    permissionRuntimeNote.textContent =
+      "Brain 模型：规划 " + (data.planner || "未知") + " · 决策 " + (data.decider || "未知") +
+      " · 执行模式：安全预览";
+  } else if (message.event === "brain.log") {
+    taskDetail.textContent = data.message || "Brain 正在处理任务。";
+  } else if (message.event === "brain.completed") {
+    taskDetail.textContent = "任务结束：" + (data.status || "unknown") +
+      " · 轮次 " + (data.turns || 0) + " · 指令 " + (data.commands || 0) +
+      (data.summary ? " · " + data.summary : "");
+    document.querySelector("#send").disabled = false;
+    document.querySelector("#cancel-task").disabled = true;
   } else if (message.event === "runtime.error") {
     permissionRuntimeNote.textContent = "Runtime Worker：" + (data.error || "未知错误");
+    document.querySelector("#send").disabled = false;
+    document.querySelector("#cancel-task").disabled = true;
   }
 }).catch(() => {});
 
@@ -195,6 +209,48 @@ const runtimeWorkerClosedListenerReady = listen("xiaoshen://runtime-worker-close
   permissionState.textContent = "安全预览";
   permissionRuntimeNote.textContent = "Runtime Worker 已退出；权限不再有效。";
 }).catch(() => {});
+document.querySelector("#send").addEventListener("click", async () => {
+  const input = document.querySelector("#task");
+  const button = document.querySelector("#send");
+  const cancel = document.querySelector("#cancel-task");
+  const title = input.value.trim();
+  if (!title) {
+    input.focus();
+    return;
+  }
+  button.disabled = true;
+  try {
+    const taskId = "companion-" + Date.now().toString(36);
+    await invoke("set_runtime_task", { taskId, title, action: "start" });
+    taskState.textContent = title;
+    taskDetail.textContent = "任务已提交给 Freefall Brain，正在初始化安全预览…";
+    cancel.disabled = false;
+  } catch (error) {
+    taskDetail.textContent = "任务提交失败：" + String(error);
+    button.disabled = false;
+  }
+});
+
+document.querySelector("#cancel-task").addEventListener("click", async () => {
+  const cancel = document.querySelector("#cancel-task");
+  cancel.disabled = true;
+  try {
+    const current = await invoke("get_runtime_snapshot");
+    if (current.currentTaskId) {
+      await invoke("set_runtime_task", {
+        taskId: current.currentTaskId,
+        title: "",
+        action: "interrupt"
+      });
+    }
+    taskDetail.textContent = "已发送停止请求，正在取消当前 Brain 任务并释放输入。";
+    document.querySelector("#send").disabled = false;
+  } catch (error) {
+    taskDetail.textContent = "停止请求失败：" + String(error);
+    cancel.disabled = false;
+  }
+});
+
 const voiceToggle = document.querySelector("#voice-enabled");
 const voiceLabel = document.querySelector("#voice-switch-label");
 const voiceDescription = document.querySelector("#voice-description");
