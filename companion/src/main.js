@@ -275,9 +275,9 @@ function renderPermissionSetting(setting) {
   permissionState.textContent = setting.mode === "continuous"
     ? "持续授权" : setting.mode === "per_action" ? "逐次授权" : "安全预览";
   permissionDescription.textContent = setting.mode === "continuous"
-    ? "当前会话持续授权普通桌面操作；凭据、支付、签名、删除及安全策略等高风险操作仍保留额外确认。可随时切回安全预览。"
+    ? "持续授权偏好已同步到当前会话；当前版本仍处于安全预览，鼠标和键盘注入保持关闭。未来启用实时执行后，高风险操作仍会单独确认。"
     : setting.mode === "per_action"
-      ? "每次需要授权的操作都会向你请求确认。"
+      ? "逐次授权偏好已同步；当前版本仅做屏幕观察与计划预览，不会执行鼠标和键盘操作。"
       : "只允许观察和分析，不允许执行桌面操作。";
   permissionRuntimeNote.textContent = setting.message;
 }
