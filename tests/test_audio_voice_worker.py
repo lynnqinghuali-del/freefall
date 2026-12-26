@@ -223,7 +223,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
                 "version": 1, "request_id": "fallback", "command": "start",
                 "stt": "fake:test", "language": "zh",
             }) + "\n" +
-            json.dumps({"version": 1, "request_id": "bye", "command": "shutdown"}) + "\\n"
+            json.dumps({"version": 1, "request_id": "bye", "command": "shutdown"}) + "\n"
         )
         output = io.StringIO()
 
