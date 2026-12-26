@@ -6,7 +6,7 @@ const STOP_PHRASES = new Set([
 export function normalizeVoiceCommand(text) {
   return String(text || "")
     .trim()
-    .replace(/[，。！？、,.!?\\s]/g, "")
+    .replace(/[，。！？、,.!?\s]/g, "")
     .replace(/^小深/, "");
 }
 
