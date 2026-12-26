@@ -27,6 +27,9 @@ class CompanionBrainHost:
         self._closed = False
         self._brain_factory = None
         self._runtime_models: dict[str, str] = {}
+        self._active_brain = None
+        self._active_loop = None
+        self._active_task_id: str | None = None
 
     @property
     def busy(self) -> bool:
@@ -49,6 +52,28 @@ class CompanionBrainHost:
             )
             self._thread.start()
             return True
+
+    def add_utterance(self, task_id: str, text: str) -> bool:
+        """Append an accepted final voice transcript to the active Brain."""
+        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            return False
+        with self._lock:
+            if (
+                self._closed
+                or self._active_task_id != task_id
+                or self._active_brain is None
+                or self._active_loop is None
+                or not self._active_loop.is_running()
+            ):
+                return False
+            try:
+                self._active_loop.call_soon_threadsafe(
+                    self._active_brain.add_utterance, text.strip()
+                )
+            except RuntimeError:
+                return False
+        self.host.events.publish("brain.voice_followup", task_id=task_id, text=text.strip())
+        return True
 
     def _note(self, message: str) -> None:
         self.host.events.publish("brain.log", message=message[:1000])
@@ -152,6 +177,10 @@ class CompanionBrainHost:
                 self.session.track_execution_task(current)
             factory = self._build_brain_factory()
             brain = factory()
+            with self._lock:
+                self._active_brain = brain
+                self._active_loop = asyncio.get_running_loop()
+                self._active_task_id = task_id
             self.host.events.publish(
                 "task.state",
                 task={"task_id": task_id, "title": text, "state": "planning",
@@ -194,6 +223,12 @@ class CompanionBrainHost:
                 detail=type(exc).__name__,
                 task_id=task_id,
             )
+        finally:
+            with self._lock:
+                if self._active_task_id == task_id:
+                    self._active_brain = None
+                    self._active_loop = None
+                    self._active_task_id = None
 
     def _thread_main(self, task_id: str, text: str) -> None:
         try:
