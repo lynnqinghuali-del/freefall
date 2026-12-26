@@ -88,7 +88,7 @@ class CompanionTaskJournal:
     def prepare_resume(self, task_id: str) -> dict[str, Any] | None:
         """Move a recoverable task back to queued without discarding its checkpoint."""
         now = time.time()
-        allowed = ("interrupted", "error", "timeout", "max_turns", "stuck", "unverified")
+        allowed = ("interrupted", "asked", "stopped", "error", "timeout", "max_turns", "stuck", "unverified")
         with self._lock, self.db:
             row = self.db.execute(
                 "SELECT * FROM companion_tasks WHERE task_id=?", (task_id,)
@@ -120,7 +120,7 @@ class CompanionTaskJournal:
         with self._lock:
             rows = self.db.execute(
                 """SELECT * FROM companion_tasks
-                   WHERE state IN ('interrupted','error','timeout','max_turns','stuck','unverified')
+                   WHERE state IN ('interrupted','asked','stopped','error','timeout','max_turns','stuck','unverified')
                    ORDER BY updated DESC LIMIT ?""",
                 (max(1, min(limit, 100)),),
             ).fetchall()
