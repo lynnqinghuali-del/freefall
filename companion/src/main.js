@@ -163,8 +163,11 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     activeTaskId = data.task?.task_id || null;
     document.querySelector("#send").disabled = Boolean(activeTaskId);
     document.querySelector("#cancel-task").disabled = !activeTaskId;
-    historyCard.querySelector("small").textContent =
-      data.recent_tasks?.length ? "当前会话 " + data.recent_tasks.length + " 条记录" : "暂无任务记录";
+    const durableCount = data.durable_recent_tasks?.length || 0;
+    const recoverableCount = data.recoverable_tasks?.length || 0;
+    historyCard.querySelector("small").textContent = durableCount
+      ? "已保存 " + durableCount + " 条 · 可恢复 " + recoverableCount + " 条"
+      : "暂无已保存任务记录";
     if (data.permission) {
       renderPermissionSetting({
         mode: data.permission.mode,
