@@ -227,6 +227,9 @@ const runtimeWorkerClosedListenerReady = listen("xiaoshen://runtime-worker-close
   permissionMode.value = "preview";
   permissionState.textContent = "安全预览";
   permissionRuntimeNote.textContent = "Runtime Worker 已退出；权限不再有效。";
+  activeTaskId = null;
+  document.querySelector("#send").disabled = false;
+  document.querySelector("#cancel-task").disabled = true;
 }).catch(() => {});
 document.querySelector("#send").addEventListener("click", async () => {
   const input = document.querySelector("#task");
@@ -238,15 +241,17 @@ document.querySelector("#send").addEventListener("click", async () => {
     return;
   }
   button.disabled = true;
+  const taskId = "companion-" + Date.now().toString(36);
+  activeTaskId = taskId;
   try {
-    const taskId = "companion-" + Date.now().toString(36);
-    activeTaskId = taskId;
     await invoke("set_runtime_task", { taskId, title, action: "start" });
     taskState.textContent = title;
     taskDetail.textContent = "任务已提交给 Freefall Brain，正在初始化安全预览…";
     cancel.disabled = activeTaskId !== taskId;
   } catch (error) {
     taskDetail.textContent = "任务提交失败：" + String(error);
+    if (activeTaskId === taskId) activeTaskId = null;
+    cancel.disabled = true;
     button.disabled = false;
   }
 });
@@ -394,6 +399,11 @@ async function submitVoiceTranscript(text) {
     taskDetail.textContent = "语音请求已提交给 Freefall Brain，正在初始化安全预览…";
     document.querySelector("#cancel-task").disabled = activeTaskId !== taskId;
   } catch (error) {
+    if (activeTaskId && activeTaskId.startsWith("voice-")) {
+      activeTaskId = null;
+      document.querySelector("#send").disabled = false;
+      document.querySelector("#cancel-task").disabled = true;
+    }
     voiceDescription.textContent = "语音已识别，但提交给 Brain 失败：" + String(error);
   }
 }
