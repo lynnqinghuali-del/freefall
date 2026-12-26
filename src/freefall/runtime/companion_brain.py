@@ -40,7 +40,7 @@ class CompanionBrainHost:
         with self._lock:
             return self._thread is not None and self._thread.is_alive()
 
-    def submit(self, task_id: str, text: str) -> bool:
+    def submit(self, task_id: str, text: str, *, initial_utterances: list[str] | None = None) -> bool:
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
             return False
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
@@ -50,7 +50,7 @@ class CompanionBrainHost:
                 return False
             self._cancel_requested = False
             self._pending_task_id = task_id
-            self._pending_utterances = []
+            self._pending_utterances = [item.strip() for item in (initial_utterances or []) if isinstance(item, str) and item.strip()][:10]
             self._thread = threading.Thread(
                 target=self._thread_main,
                 args=(task_id, text.strip()),
