@@ -147,6 +147,7 @@ const connection = document.querySelector("#connection-label");
 const statePill = document.querySelector(".state-pill");
 const taskState = document.querySelector(".empty-state strong");
 const taskDetail = document.querySelector(".empty-state p");
+let activeTaskId = null;
 const historyCard = document.querySelector(".quick-card");
 
 const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) => {
@@ -177,7 +178,13 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     taskDetail.textContent = "权限已撤销：运行时已收到停止与释放输入请求。";
   } else if (message.event === "task.state") {
     taskState.textContent = data.task?.title || "当前没有活动任务";
-    taskDetail.textContent = "任务状态：" + (data.task?.state || "unknown");
+    taskDetail.textContent = "任务状态：" + (data.task?.state || "unknown") +
+      (data.task?.summary ? " · " + data.task.summary : "");
+    if (["done", "asked", "unverified", "max_turns", "timeout", "stopped", "stuck", "error", "interrupted"].includes(data.task?.state)) {
+      document.querySelector("#send").disabled = false;
+      document.querySelector("#cancel-task").disabled = true;
+      activeTaskId = null;
+    }
     if (Number.isInteger(data.recent_count)) {
       historyCard.querySelector("small").textContent = "当前会话 " + data.recent_count + " 条记录";
     }
@@ -221,6 +228,7 @@ document.querySelector("#send").addEventListener("click", async () => {
   button.disabled = true;
   try {
     const taskId = "companion-" + Date.now().toString(36);
+    activeTaskId = taskId;
     await invoke("set_runtime_task", { taskId, title, action: "start" });
     taskState.textContent = title;
     taskDetail.textContent = "任务已提交给 Freefall Brain，正在初始化安全预览…";
@@ -235,16 +243,16 @@ document.querySelector("#cancel-task").addEventListener("click", async () => {
   const cancel = document.querySelector("#cancel-task");
   cancel.disabled = true;
   try {
-    const current = await invoke("get_runtime_snapshot");
-    if (current.currentTaskId) {
+    if (activeTaskId) {
       await invoke("set_runtime_task", {
-        taskId: current.currentTaskId,
+        taskId: activeTaskId,
         title: "",
         action: "interrupt"
       });
     }
     taskDetail.textContent = "已发送停止请求，正在取消当前 Brain 任务并释放输入。";
     document.querySelector("#send").disabled = false;
+    activeTaskId = null;
   } catch (error) {
     taskDetail.textContent = "停止请求失败：" + String(error);
     cancel.disabled = false;
