@@ -10,17 +10,19 @@ import asyncio
 import json
 import sys
 import threading
+from pathlib import Path
 from typing import Any
 
 from .companion_protocol import CompanionCommand, CompanionProtocolError, PROTOCOL_VERSION
 from .host import build_host_runtime
 from .session import RuntimeSession
 from .companion_brain import CompanionBrainHost
+from .task_journal import CompanionTaskJournal
 from ..clock import SessionClock
 
 
 class CompanionRuntimeWorker:
-    def __init__(self) -> None:
+    def __init__(self, journal_path: str | Path | None = None) -> None:
         self.clock = SessionClock()
         self.host = build_host_runtime(self.clock, permission_mode="preview")
         self.events = self.host.events
@@ -29,6 +31,9 @@ class CompanionRuntimeWorker:
         self.session = RuntimeSession()
         self.host.attach(self.session)
         self.brain = CompanionBrainHost(self.host, self.session)
+        self.journal = CompanionTaskJournal(
+            journal_path if journal_path is not None else Path.home() / ".freefall" / "companion_tasks.sqlite3"
+        )
         self._write_lock = threading.Lock()
         self._sequence = 0
         self._task: dict[str, Any] | None = None
@@ -53,6 +58,7 @@ class CompanionRuntimeWorker:
         if event.type == "task.state":
             task = data.get("task")
             if isinstance(task, dict):
+                self.journal.update(task)
                 with self._task_lock:
                     if self._task is not None and task.get("task_id") == self._task.get("task_id"):
                         self._task = dict(task)
@@ -103,6 +109,8 @@ class CompanionRuntimeWorker:
                 },
                 "task": current_task,
                 "recent_tasks": recent_tasks,
+                "durable_recent_tasks": self.journal.recent(20),
+                "recoverable_tasks": self.journal.recoverable(20),
                 "detail": "Runtime Worker 已连接；Brain 将以安全预览模式分析屏幕，不会注入鼠标或键盘。",
             },
         }
@@ -187,6 +195,7 @@ class CompanionRuntimeWorker:
                         "execution_mode": "safe_preview",
                     }
                     self._task = task
+                    self.journal.start(task_id, title.strip(), permission.mode)
                     self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
                     if not self.brain.submit(task_id, title.strip()):
                         task["state"] = "error"
