@@ -33,6 +33,7 @@ class CompanionRuntimeWorker:
         self._write_lock = threading.Lock()
         self._sequence = 0
         self._task: dict[str, Any] | None = None
+        self._task_lock = threading.RLock()
         self._tasks: list[dict[str, Any]] = []
         self._closed = False
         self.events.subscribe(self._forward_event)
@@ -49,6 +50,19 @@ class CompanionRuntimeWorker:
             sys.stdout.flush()
 
     def _forward_event(self, event) -> None:
+        if event.type == "task.state":
+            task = event.data.get("task")
+            if isinstance(task, dict):
+                with self._task_lock:
+                    if self._task is not None and task.get("task_id") == self._task.get("task_id"):
+                        self._task = dict(task)
+                        if task.get("state") in {
+                            "done", "asked", "unverified", "max_turns", "timeout",
+                            "stopped", "stuck", "error", "interrupted",
+                        }:
+                            self._tasks.append(self._task)
+                            self._tasks = self._tasks[-100:]
+                            self._task = None
         self._write({
             "version": PROTOCOL_VERSION,
             "event": event.type,
