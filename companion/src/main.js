@@ -195,6 +195,10 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
       " · 执行模式：安全预览";
   } else if (message.event === "brain.log") {
     taskDetail.textContent = data.message || "Brain 正在处理任务。";
+  } else if (message.event === "brain.voice_followup") {
+    voiceDescription.textContent = data.queued_during_startup
+      ? "语音补充已排队，将加入当前任务。"
+      : "语音补充已加入当前 Brain 任务。";
   } else if (message.event === "brain.completed") {
     taskDetail.textContent = "任务结束：" + (data.status || "unknown") +
       " · 轮次 " + (data.turns || 0) + " · 指令 " + (data.commands || 0) +
@@ -203,6 +207,9 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
     document.querySelector("#cancel-task").disabled = true;
   } else if (message.event === "runtime.error") {
     permissionRuntimeNote.textContent = "Runtime Worker：" + (data.error || "未知错误");
+    if (data.error === "task_not_current" || data.error === "brain_followup_not_ready") {
+      voiceDescription.textContent = "语音补充未能加入当前任务；请重新说出完整任务。";
+    }
     document.querySelector("#send").disabled = false;
     document.querySelector("#cancel-task").disabled = true;
   }
