@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ class CompanionTaskJournal:
     """Persist task lifecycle metadata and expose interrupted tasks for review."""
 
     def __init__(self, path: str | Path) -> None:
+        self._lock = threading.RLock()
         self.path = Path(path)
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(self.path), check_same_thread=False)
@@ -37,7 +39,7 @@ class CompanionTaskJournal:
             """
         )
         now = time.time()
-        with self.db:
+        with self._lock, self.db:
             self.db.execute(
                 """UPDATE companion_tasks
                    SET state='interrupted',
@@ -84,25 +86,29 @@ class CompanionTaskJournal:
             )
 
     def get(self, task_id: str) -> dict[str, Any] | None:
-        row = self.db.execute(
-            "SELECT * FROM companion_tasks WHERE task_id=?", (task_id,)
-        ).fetchone()
-        return dict(row) if row else None
+        with self._lock:
+            row = self.db.execute(
+                "SELECT * FROM companion_tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            return dict(row) if row else None
 
     def recent(self, limit: int = 20) -> list[dict[str, Any]]:
-        rows = self.db.execute(
-            "SELECT * FROM companion_tasks ORDER BY updated DESC LIMIT ?", (max(1, min(limit, 100)),)
-        ).fetchall()
-        return [dict(row) for row in rows]
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT * FROM companion_tasks ORDER BY updated DESC LIMIT ?", (max(1, min(limit, 100)),)
+            ).fetchall()
+            return [dict(row) for row in rows]
 
     def recoverable(self, limit: int = 20) -> list[dict[str, Any]]:
-        rows = self.db.execute(
-            """SELECT * FROM companion_tasks
-               WHERE state IN ('interrupted','error','timeout','max_turns','stuck','unverified')
-               ORDER BY updated DESC LIMIT ?""",
-            (max(1, min(limit, 100)),),
-        ).fetchall()
-        return [dict(row) for row in rows]
+        with self._lock:
+            rows = self.db.execute(
+                """SELECT * FROM companion_tasks
+                   WHERE state IN ('interrupted','error','timeout','max_turns','stuck','unverified')
+                   ORDER BY updated DESC LIMIT ?""",
+                (max(1, min(limit, 100)),),
+            ).fetchall()
+            return [dict(row) for row in rows]
 
     def close(self) -> None:
-        self.db.close()
+        with self._lock:
+            self.db.close()
