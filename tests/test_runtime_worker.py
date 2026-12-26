@@ -24,7 +24,8 @@ def worker_with_fake_brain(journal_path=None):
     class FakeBrain:
         busy = False
 
-        def submit(self, task_id, text):
+        def submit(self, task_id, text, *, initial_utterances=None):
+            self.last_initial_utterances = initial_utterances or []
             return True
 
         def add_utterance(self, task_id, text):
@@ -192,3 +193,46 @@ def test_worker_snapshot_exposes_durable_and_recoverable_task_history(tmp_path):
         assert data["durable_recent_tasks"][0]["task_id"] == "persisted-1"
         assert data["recoverable_tasks"][0]["state"] == "interrupted"
         restarted.close()
+
+
+
+def test_worker_resumes_only_recoverable_tasks_with_fresh_screen_reconciliation(tmp_path):
+    output = io.StringIO()
+    journal_path = tmp_path / "companion_tasks.sqlite3"
+    with redirect_stdout(output):
+        worker = worker_with_fake_brain(journal_path)
+        worker.journal.start("recover-me", "核对当前工作窗口", "preview")
+        worker.journal.update({
+            "task_id": "recover-me",
+            "state": "interrupted",
+            "summary": "此前已检查窗口标题，尚未核对文件内容。",
+            "interrupt_reason": "user_stop",
+            "turns": 2,
+            "commands": 1,
+        })
+
+        assert worker.handle(command("task_resume", task_id="recover-me"))
+        task = worker.snapshot()["data"]["task"]
+        assert task["task_id"] == "recover-me"
+        assert task["resuming"] is True
+        assert task["state"] == "queued"
+        context = worker.brain.last_initial_utterances[0]
+        assert "capture and inspect the current screen" in context
+        assert "Do not blindly repeat prior actions." in context
+        assert "此前已检查窗口标题" in context
+        assert worker.journal.get("recover-me")["state"] == "queued"
+
+        assert worker.handle(command("task_complete", task_id="recover-me"))
+        assert worker.journal.get("recover-me")["state"] == "completed"
+        worker.close()
+
+
+def test_worker_rejects_resume_for_completed_or_unknown_task(tmp_path):
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = worker_with_fake_brain(tmp_path / "companion_tasks.sqlite3")
+        worker.journal.start("done-task", "已完成任务", "preview")
+        worker.journal.update({"task_id": "done-task", "state": "completed"})
+        assert worker.handle(command("task_resume", task_id="done-task"))
+        assert any("task_not_recoverable" in line for line in output.getvalue().splitlines())
+        worker.close()
