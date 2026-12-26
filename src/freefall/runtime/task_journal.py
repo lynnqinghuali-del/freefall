@@ -6,8 +6,8 @@ accessibility trees, raw model prompts and credentials are never journaled.
 from __future__ import annotations
 
 import sqlite3
-import time
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
