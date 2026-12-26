@@ -24,8 +24,18 @@ def worker_with_fake_brain(journal_path=None):
     class FakeBrain:
         busy = False
 
-        def submit(self, task_id, text, *, initial_context=None):
+        def submit(
+            self,
+            task_id,
+            text,
+            *,
+            initial_context=None,
+            fresh_frame_after_seq=None,
+            read_only_first_turns=0,
+        ):
             self.last_initial_context = initial_context
+            self.last_fresh_frame_after_seq = fresh_frame_after_seq
+            self.last_read_only_first_turns = read_only_first_turns
             return True
 
         def add_utterance(self, task_id, text):
@@ -199,10 +209,16 @@ def test_worker_snapshot_exposes_durable_and_recoverable_task_history(tmp_path):
 
 
 def test_worker_resumes_only_recoverable_tasks_with_fresh_screen_reconciliation(tmp_path):
+    from types import SimpleNamespace
+
     output = io.StringIO()
     journal_path = tmp_path / "companion_tasks.sqlite3"
     with redirect_stdout(output):
         worker = worker_with_fake_brain(journal_path)
+        worker.session.capture = SimpleNamespace(
+            ring=SimpleNamespace(seq=41),
+            close=lambda: None,
+        )
         worker.journal.start("recover-me", "核对当前工作窗口", "preview")
         worker.journal.update({
             "task_id": "recover-me",
@@ -218,6 +234,10 @@ def test_worker_resumes_only_recoverable_tasks_with_fresh_screen_reconciliation(
         assert task["task_id"] == "recover-me"
         assert task["resuming"] is True
         assert task["state"] == "queued"
+        assert task["resume_requires_fresh_screen"] is True
+        assert task["resume_read_only_turns"] == 1
+        assert worker.brain.last_fresh_frame_after_seq == 41
+        assert worker.brain.last_read_only_first_turns == 1
         context = worker.brain.last_initial_context
         assert "capture and inspect the current screen" in context
         assert "Do not blindly repeat prior actions." in context
