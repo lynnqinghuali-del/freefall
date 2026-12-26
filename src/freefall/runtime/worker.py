@@ -211,6 +211,51 @@ class CompanionRuntimeWorker:
                         self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
                         raise CompanionProtocolError("brain_task_start_rejected")
                     self._tasks = self._tasks[-100:]
+            elif command == "task_resume":
+                if set(value) != {"version", "command", "task_id"}:
+                    raise CompanionProtocolError("unknown_field")
+                task_id = value.get("task_id")
+                if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
+                    raise CompanionProtocolError("invalid_task_id")
+                if self.brain.busy:
+                    raise CompanionProtocolError("brain_task_already_running")
+                if self._task is not None:
+                    raise CompanionProtocolError("task_already_current")
+                checkpoint = self.journal.prepare_resume(task_id)
+                if checkpoint is None:
+                    raise CompanionProtocolError("task_not_recoverable")
+                permission = self.permissions.snapshot()
+                context = (
+                    "Resume checkpoint from the previous interrupted run. "
+                    "The saved summary is historical context, not proof of the current screen state. "
+                    "First capture and inspect the current screen, verify which parts of the original goal "
+                    "are already complete, and reconcile differences before planning any next step. "
+                    "Do not blindly repeat prior actions. "
+                    f"Previous state: {checkpoint['state']}. "
+                    f"Previous interruption reason: {checkpoint['interrupt_reason'] or 'unknown'}. "
+                    f"Last saved summary: {checkpoint['summary'] or 'No reliable progress summary was saved.'}"
+                )
+                task = {
+                    "task_id": task_id,
+                    "title": checkpoint["title"],
+                    "state": "queued",
+                    "permission_mode": permission.mode,
+                    "permission_granted": permission.granted,
+                    "execution_enabled": False,
+                    "permission_generation": permission.generation,
+                    "execution_mode": "safe_preview",
+                    "resuming": True,
+                }
+                with self._task_lock:
+                    self._task = task
+                    self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
+                    if not self.brain.submit(task_id, checkpoint["title"], initial_utterances=[context]):
+                        task["state"] = "interrupted"
+                        task["interrupt_reason"] = "resume_rejected"
+                        self._task = None
+                        self.journal.update(task)
+                        self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
+                        raise CompanionProtocolError("brain_task_resume_rejected")
             elif command == "task_followup":
                 task_id, text = value.get("task_id"), value.get("text")
                 if set(value) != {"version", "command", "task_id", "text"}:
