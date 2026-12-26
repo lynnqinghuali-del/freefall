@@ -190,6 +190,19 @@ class CompanionRuntimeWorker:
                     self.events.publish("task.state", task=task, recent_count=len(self._tasks))
                     raise CompanionProtocolError("brain_task_start_rejected")
                 self._tasks = self._tasks[-100:]
+            elif command == "task_followup":
+                task_id, text = value.get("task_id"), value.get("text")
+                if set(value) != {"version", "command", "task_id", "text"}:
+                    raise CompanionProtocolError("unknown_field")
+                if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
+                    raise CompanionProtocolError("invalid_task_id")
+                if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+                    raise CompanionProtocolError("invalid_voice_followup")
+                if self._task is None or self._task.get("task_id") != task_id:
+                    raise CompanionProtocolError("task_not_current")
+                if not self.brain.add_utterance(task_id, text.strip()):
+                    raise CompanionProtocolError("brain_followup_not_ready")
+                self.events.publish("voice.followup.accepted", task_id=task_id)
             elif command in {"task_complete", "task_interrupt"}:
                 task_id = value.get("task_id")
                 if set(value) != {"version", "command", "task_id"}:
