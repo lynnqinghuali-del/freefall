@@ -12,7 +12,7 @@ PROTOCOL_VERSION = 1
 MAX_MESSAGE_BYTES = 64 * 1024
 COMMANDS = {
     "approval_response", "set_permission_mode", "revoke_permissions",
-    "task_start", "task_complete", "task_interrupt", "snapshot", "shutdown",
+    "task_start", "task_complete", "task_interrupt", "task_resume", "snapshot", "shutdown",
 }
 
 
@@ -63,7 +63,7 @@ class CompanionCommand:
             if set(value) != {"version", "command"}:
                 raise CompanionProtocolError("unknown_field")
             return cls(command=command)
-        if command in {"task_start", "task_complete", "task_interrupt"}:
+        if command in {"task_start", "task_complete", "task_interrupt", "task_resume"}:
             task_id = value.get("task_id")
             expected = (
                 {"version", "command", "task_id", "title"}
