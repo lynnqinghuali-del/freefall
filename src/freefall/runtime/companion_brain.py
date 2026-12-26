@@ -18,10 +18,19 @@ from .session import RuntimeSession
 class CompanionBrainHost:
     """Run one Freefall Brain at a time while keeping the IPC reader responsive."""
 
-    def __init__(self, host, session: RuntimeSession | None = None) -> None:
+    def __init__(
+        self,
+        host,
+        session: RuntimeSession | None = None,
+        *,
+        input_monitor_factory=None,
+    ) -> None:
         self.host = host
         self.session = session or RuntimeSession()
         self.host.attach(self.session)
+        # Injectable for deterministic tests; production uses Freefall's
+        # existing listen-only OS hook rather than a second input-monitor stack.
+        self._input_monitor_factory = input_monitor_factory
         self._lock = threading.RLock()
         self._build_lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -221,6 +230,64 @@ class CompanionBrainHost:
         self._note("Freefall Brain 已初始化；当前为安全预览模式，不会注入鼠标或键盘。")
         return self._brain_factory
 
+    def _ensure_input_monitor(self, brain) -> None:
+        """Attach Freefall's listen-only user-input monitor to the active Brain.
+
+        The monitor is session-scoped and routes events to whichever Brain is
+        active. It never blocks or modifies OS input. Real user interaction
+        interrupts the current Brain; Esc twice remains the existing KillSwitch.
+        """
+        if self.session.monitor is not None:
+            brain.user_idle = self.session.monitor.idle_for
+            return
+        killswitch = getattr(brain, "killswitch", None)
+        if killswitch is None or not callable(getattr(brain, "interrupt", None)):
+            return
+        factory = self._input_monitor_factory
+        if factory is None:
+            from ..act.interrupt import UserInputMonitor
+            factory = UserInputMonitor
+
+        def on_user_input(kind, keycode=None, at=None):
+            with self._lock:
+                active_brain = self._active_brain
+                active_loop = self._active_loop
+            if active_brain is None or active_loop is None or not active_loop.is_running():
+                return
+            try:
+                active_loop.call_soon_threadsafe(
+                    active_brain.interrupt,
+                    f"user {kind}",
+                    keycode,
+                    at,
+                )
+            except RuntimeError:
+                # The task loop may be closing while the OS hook is delivering
+                # its final callback. The next session snapshot remains valid.
+                return
+
+        def on_kill():
+            self.host.events.publish(
+                "runtime.kill_switch",
+                reason="Esc pressed twice",
+                task_id=self._active_task_id,
+            )
+
+        monitor = factory(
+            killswitch,
+            on_user_input=on_user_input,
+            on_kill=on_kill,
+        ).start()
+        self.session.monitor = monitor
+        brain.user_idle = monitor.idle_for
+        self.host.events.publish(
+            "runtime.input_monitor",
+            enabled=not bool(getattr(monitor, "error", None)),
+            error=str(getattr(monitor, "error", "") or "")[:300],
+        )
+        if getattr(monitor, "error", None):
+            self._note("系统输入监控未能启动；当前仍处于安全预览模式。")
+
     async def _run_task(self, task_id: str, text: str) -> None:
         try:
             current = asyncio.current_task()
@@ -246,6 +313,7 @@ class CompanionBrainHost:
                 self._pending_context = None
                 fresh_frame_after_seq = self._pending_fresh_frame_after_seq
                 read_only_first_turns = self._pending_read_only_first_turns
+            self._ensure_input_monitor(brain)
             for utterance in pending_utterances:
                 brain.add_utterance(utterance)
             if pending_context:

@@ -359,3 +359,107 @@ def test_companion_brain_host_seeds_resume_context_without_changing_voice_ground
     assert checkpoint in brain.feedback
     assert brain.transcript == []
     runner.close()
+
+
+def test_companion_brain_host_routes_real_user_input_to_active_brain_and_closes_monitor():
+    started = threading.Event()
+    interrupted = threading.Event()
+    observed = {}
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+
+    class FakeKillSwitch:
+        pass
+
+    class FakeMonitor:
+        def __init__(self, killswitch, *, on_user_input, on_kill):
+            observed["killswitch"] = killswitch
+            self.on_user_input = on_user_input
+            self.on_kill = on_kill
+            self.error = None
+            self.stopped = False
+
+        def start(self):
+            observed["started"] = True
+            return self
+
+        def idle_for(self):
+            return 0.25
+
+        def stop(self):
+            self.stopped = True
+
+    class FakeBrain:
+        def __init__(self):
+            self.killswitch = FakeKillSwitch()
+            self.user_idle = None
+
+        def interrupt(self, reason, keycode=None, at=None):
+            observed["interrupt"] = (reason, keycode, at)
+            interrupted.set()
+
+        async def run(self, _text):
+            started.set()
+            await asyncio.Event().wait()
+
+    brain = FakeBrain()
+    runner = CompanionBrainHost(host, input_monitor_factory=FakeMonitor)
+    runner._brain_factory = lambda: brain
+
+    assert runner.submit("takeover-task", "检查当前屏幕")
+    assert started.wait(2.0)
+    monitor = runner.session.monitor
+    assert monitor is not None and observed["started"]
+    assert observed["killswitch"] is brain.killswitch
+    assert brain.user_idle() == 0.25
+
+    monitor.on_user_input("key_down", 65, 123.5)
+    assert interrupted.wait(2.0)
+    assert observed["interrupt"] == ("user key_down", 65, 123.5)
+
+    runner.cancel()
+    runner.close()
+    assert monitor.stopped
+
+
+def test_companion_brain_host_emits_kill_switch_event_from_monitor():
+    started = threading.Event()
+    events = []
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+
+    class FakeMonitor:
+        def __init__(self, _killswitch, *, on_user_input, on_kill):
+            self.on_kill = on_kill
+            self.error = None
+
+        def start(self):
+            return self
+
+        def idle_for(self):
+            return float("inf")
+
+        def stop(self):
+            pass
+
+    class FakeBrain:
+        killswitch = object()
+
+        def interrupt(self, *_args):
+            pass
+
+        async def run(self, _text):
+            started.set()
+            await asyncio.Event().wait()
+
+    host.events.subscribe(events.append)
+    runner = CompanionBrainHost(host, input_monitor_factory=FakeMonitor)
+    runner._brain_factory = lambda: FakeBrain()
+    assert runner.submit("kill-switch-task", "检查屏幕")
+    assert started.wait(2.0)
+    runner.session.monitor.on_kill()
+    assert any(
+        event.type == "runtime.kill_switch"
+        and event.data.get("reason") == "Esc pressed twice"
+        for event in events
+    )
+    runner.cancel()
+    runner.close()
