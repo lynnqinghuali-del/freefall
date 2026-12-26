@@ -34,13 +34,14 @@ class CompanionBrainHost:
         self._active_task_id: str | None = None
         self._pending_task_id: str | None = None
         self._pending_utterances: list[str] = []
+        self._pending_context: str | None = None
 
     @property
     def busy(self) -> bool:
         with self._lock:
             return self._thread is not None and self._thread.is_alive()
 
-    def submit(self, task_id: str, text: str, *, initial_utterances: list[str] | None = None) -> bool:
+    def submit(self, task_id: str, text: str, *, initial_context: str | None = None) -> bool:
         if not isinstance(task_id, str) or not task_id.strip() or len(task_id) > 128:
             return False
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
@@ -50,7 +51,8 @@ class CompanionBrainHost:
                 return False
             self._cancel_requested = False
             self._pending_task_id = task_id
-            self._pending_utterances = [item.strip() for item in (initial_utterances or []) if isinstance(item, str) and item.strip()][:10]
+            self._pending_utterances = []
+            self._pending_context = initial_context.strip()[:4000] if isinstance(initial_context, str) and initial_context.strip() else None
             self._thread = threading.Thread(
                 target=self._thread_main,
                 args=(task_id, text.strip()),
@@ -218,8 +220,12 @@ class CompanionBrainHost:
                 self._active_task_id = task_id
                 pending_utterances = list(self._pending_utterances)
                 self._pending_utterances.clear()
+                pending_context = self._pending_context
+                self._pending_context = None
             for utterance in pending_utterances:
                 brain.add_utterance(utterance)
+            if pending_context:
+                brain.feedback.append(pending_context)
             with self._lock:
                 cancel_requested = self._cancel_requested or self._closed
             if cancel_requested:
@@ -275,6 +281,7 @@ class CompanionBrainHost:
                 if self._pending_task_id == task_id:
                     self._pending_task_id = None
                     self._pending_utterances.clear()
+                    self._pending_context = None
 
     def _thread_main(self, task_id: str, text: str) -> None:
         try:
