@@ -127,7 +127,8 @@ class CompanionRuntimeWorker:
                 snapshot = self.permissions.set_mode(parsed.mode)
                 if self._task is not None:
                     self._task["permission_mode"] = snapshot.mode
-                    self._task["permission_granted"] = snapshot.granted\n                    self._task["execution_enabled"] = False
+                    self._task["permission_granted"] = snapshot.granted
+                    self._task["execution_enabled"] = False
                     self._task["permission_generation"] = snapshot.generation
                     self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
                 if snapshot.mode == "preview":
