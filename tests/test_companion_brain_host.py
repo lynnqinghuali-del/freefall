@@ -241,3 +241,39 @@ def test_companion_brain_factory_is_forced_into_safe_preview(monkeypatch, tmp_pa
     assert observed["brain_live"] is False
     assert observed["permission_manager"] is host.permissions
     runner.close()
+
+
+def test_companion_brain_host_shutdown_waits_for_resource_startup():
+    build_started = threading.Event()
+    release_build = threading.Event()
+    close_started = threading.Event()
+    close_finished = threading.Event()
+    host = build_host_runtime(SessionClock(), permission_mode="preview")
+    runner = CompanionBrainHost(host)
+
+    def blocked_build():
+        build_started.set()
+        release_build.wait(2.0)
+        return lambda: SimpleNamespace(
+            run=lambda _text: _fake_result(_text, threading.Event())
+        )
+
+    runner._build_brain_factory_locked = blocked_build
+    assert runner.submit("close-race", "启动后关闭")
+    assert build_started.wait(2.0)
+
+    def close_runner():
+        close_started.set()
+        runner.close()
+        close_finished.set()
+
+    closer = threading.Thread(target=close_runner, daemon=True)
+    closer.start()
+    assert close_started.wait(1.0)
+    assert not close_finished.wait(0.05)
+    release_build.set()
+    assert close_finished.wait(3.0)
+    closer.join(timeout=1.0)
+
+    assert runner.session.closed
+    assert not runner.busy
