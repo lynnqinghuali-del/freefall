@@ -185,7 +185,9 @@ def test_worker_snapshot_exposes_durable_and_recoverable_task_history(tmp_path):
         assert worker.handle(command("task_start", task_id="persisted-1", title="检查运行状态"))
         assert worker.snapshot()["data"]["durable_recent_tasks"][0]["task_id"] == "persisted-1"
         assert worker.handle(command("task_interrupt", task_id="persisted-1"))
-        assert worker.snapshot()["data"]["recoverable_tasks"][0]["task_id"] == "persisted-1"
+        recovered = worker.snapshot()["data"]["recoverable_tasks"][0]
+        assert recovered["task_id"] == "persisted-1"
+        assert recovered["interrupt_reason"] == "user_stop"
         worker.close()
 
         restarted = worker_with_fake_brain(journal_path)
