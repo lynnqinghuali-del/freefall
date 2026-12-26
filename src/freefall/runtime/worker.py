@@ -257,7 +257,7 @@ class CompanionRuntimeWorker:
                 with self._task_lock:
                     self._task = task
                     self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
-                    if not self.brain.submit(task_id, checkpoint["title"], initial_utterances=[context]):
+                    if not self.brain.submit(task_id, checkpoint["title"], initial_context=context):
                         task["state"] = "interrupted"
                         task["interrupt_reason"] = "resume_rejected"
                         self._task = None
