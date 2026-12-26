@@ -61,26 +61,33 @@ class CompanionBrainHost:
         """Append an accepted final voice transcript to the active Brain."""
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             return False
+        queued = False
         with self._lock:
             if self._closed:
                 return False
             if self._pending_task_id == task_id and self._active_brain is None:
                 self._pending_utterances.append(text.strip())
-                return True
-            if (
-                self._active_task_id != task_id
-                or self._active_brain is None
-                or self._active_loop is None
-                or not self._active_loop.is_running()
+                queued = True
+            elif (
+                self._active_task_id == task_id
+                and self._active_brain is not None
+                and self._active_loop is not None
+                and self._active_loop.is_running()
             ):
+                try:
+                    self._active_loop.call_soon_threadsafe(
+                        self._active_brain.add_utterance, text.strip()
+                    )
+                except RuntimeError:
+                    return False
+            else:
                 return False
-            try:
-                self._active_loop.call_soon_threadsafe(
-                    self._active_brain.add_utterance, text.strip()
-                )
-            except RuntimeError:
-                return False
-        self.host.events.publish("brain.voice_followup", task_id=task_id, text=text.strip())
+        self.host.events.publish(
+            "brain.voice_followup",
+            task_id=task_id,
+            text=text.strip(),
+            queued_during_startup=queued,
+        )
         return True
 
     def _note(self, message: str) -> None:
