@@ -129,7 +129,7 @@ def test_active_task_permission_metadata_tracks_session_mode_changes():
         worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
         task = worker.snapshot()["data"]["task"]
         assert task["permission_mode"] == "continuous"
-        assert task["execution_enabled"] is True
+        assert task["permission_granted"] is True\n        assert task["execution_enabled"] is False
         assert task["permission_generation"] == worker.permissions.snapshot().generation
         worker.close()
 
