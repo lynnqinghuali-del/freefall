@@ -289,6 +289,8 @@ class CompanionRuntimeWorker:
                         raise CompanionProtocolError("task_not_current")
                     task = self._task
                     task["state"] = "completed" if command == "task_complete" else "interrupted"
+                    if command == "task_interrupt":
+                        task["interrupt_reason"] = "user_stop"
                     self._tasks.append(task)
                     self._tasks = self._tasks[-100:]
                     self._task = None
