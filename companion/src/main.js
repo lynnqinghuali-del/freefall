@@ -17,12 +17,12 @@ app.innerHTML = `
     <section class="welcome">
       <p class="eyebrow">YOUR DESKTOP AI ASSISTANT</p>
       <h1>有什么任务需要我帮你完成？</h1>
-      <p class="subheading">用自然语言描述目标，小深将先理解任务，再按授权范围执行。</p>
+      <p class="subheading">用自然语言描述目标，小深将调用 Freefall Brain 观察屏幕并生成计划；当前阶段仅提供安全预览，不会注入鼠标或键盘。</p>
     </section>
 
     <section class="composer panel">
       <label for="task">任务描述</label>
-      <textarea id="task" rows="3" placeholder="例如：分析当前屏幕，帮我找到今天的工作报告……"></textarea>
+      <textarea id="task" rows="3" maxlength="8000" placeholder="例如：分析当前屏幕，帮我找到今天的工作报告……"></textarea>
       <div class="composer-footer">
         <span>当前为安全预览：Brain 可观察屏幕并生成计划，不会注入鼠标或键盘。</span>
         <div class="composer-actions"><button id="cancel-task" type="button" disabled>停止任务</button><button id="send" type="button">发送任务 <span>→</span></button></div>
@@ -63,8 +63,8 @@ app.innerHTML = `
     </section>
 
     <section class="panel status-panel">
-      <div class="section-heading"><div><span class="eyebrow">WORKSPACE</span><h2>工作状态</h2></div><span class="state-pill">等待接入</span></div>
-      <div class="empty-state"><div class="empty-icon">⌘</div><strong>尚未连接 Freefall 执行核心</strong><p>下一阶段接入 Runtime、Brain 和任务事件。</p></div>
+      <div class="section-heading"><div><span class="eyebrow">WORKSPACE</span><h2>工作状态</h2></div><span class="state-pill">Brain 安全预览</span></div>
+      <div class="empty-state"><div class="empty-icon">⌘</div><strong>等待提交任务</strong><p>Runtime 已连接。提交任务后，Brain 将读取屏幕并生成只读执行预览。</p></div>
     </section>
 
     <section class="quick-links">
@@ -177,6 +177,7 @@ const runtimeWorkerListenerReady = listen("xiaoshen://runtime-worker", (event) =
   } else if (message.event === "runtime.stop_requested") {
     taskDetail.textContent = "权限已撤销：运行时已收到停止与释放输入请求。";
   } else if (message.event === "task.state") {
+    if (data.task?.task_id) activeTaskId = data.task.task_id;
     taskState.textContent = data.task?.title || "当前没有活动任务";
     taskDetail.textContent = "任务状态：" + (data.task?.state || "unknown") +
       (data.task?.summary ? " · " + data.task.summary : "");
