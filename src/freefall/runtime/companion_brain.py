@@ -30,6 +30,8 @@ class CompanionBrainHost:
         self._active_brain = None
         self._active_loop = None
         self._active_task_id: str | None = None
+        self._pending_task_id: str | None = None
+        self._pending_utterances: list[str] = []
 
     @property
     def busy(self) -> bool:
@@ -44,6 +46,8 @@ class CompanionBrainHost:
         with self._lock:
             if self._closed or (self._thread is not None and self._thread.is_alive()):
                 return False
+            self._pending_task_id = task_id
+            self._pending_utterances = []
             self._thread = threading.Thread(
                 target=self._thread_main,
                 args=(task_id, text.strip()),
@@ -58,9 +62,13 @@ class CompanionBrainHost:
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             return False
         with self._lock:
+            if self._closed:
+                return False
+            if self._pending_task_id == task_id and self._active_brain is None:
+                self._pending_utterances.append(text.strip())
+                return True
             if (
-                self._closed
-                or self._active_task_id != task_id
+                self._active_task_id != task_id
                 or self._active_brain is None
                 or self._active_loop is None
                 or not self._active_loop.is_running()
@@ -181,6 +189,10 @@ class CompanionBrainHost:
                 self._active_brain = brain
                 self._active_loop = asyncio.get_running_loop()
                 self._active_task_id = task_id
+                pending_utterances = list(self._pending_utterances)
+                self._pending_utterances.clear()
+            for utterance in pending_utterances:
+                brain.add_utterance(utterance)
             self.host.events.publish(
                 "task.state",
                 task={"task_id": task_id, "title": text, "state": "planning",
@@ -229,6 +241,9 @@ class CompanionBrainHost:
                     self._active_brain = None
                     self._active_loop = None
                     self._active_task_id = None
+                if self._pending_task_id == task_id:
+                    self._pending_task_id = None
+                    self._pending_utterances.clear()
 
     def _thread_main(self, task_id: str, text: str) -> None:
         try:
