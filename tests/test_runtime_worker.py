@@ -260,3 +260,44 @@ def test_worker_rejects_resume_for_completed_or_unknown_task(tmp_path):
         assert worker.handle(command("task_resume", task_id="done-task"))
         assert any("task_not_recoverable" in line for line in output.getvalue().splitlines())
         worker.close()
+
+def test_resume_uses_current_session_permissions_not_saved_task_permissions(tmp_path):
+    output = io.StringIO()
+    with redirect_stdout(output):
+        worker = worker_with_fake_brain(tmp_path / "companion_tasks.sqlite3")
+
+        # A checkpoint created under continuous permission must not restore it
+        # when the current session has returned to preview.
+        worker.journal.start("old-continuous", "恢复时按当前权限", "continuous")
+        worker.journal.update({
+            "task_id": "old-continuous",
+            "state": "interrupted",
+            "permission_mode": "continuous",
+            "summary": "历史任务曾拥有持续授权。",
+        })
+        assert worker.handle(command("task_resume", task_id="old-continuous"))
+        task = worker.snapshot()["data"]["task"]
+        assert task["permission_mode"] == "preview"
+        assert task["permission_granted"] is False
+        assert task["execution_enabled"] is False
+        assert task["execution_mode"] == "safe_preview"
+        assert worker.handle(command("task_complete", task_id="old-continuous"))
+
+        # Conversely, a current session grant is reflected from the live
+        # permission manager, not copied from an older preview checkpoint.
+        worker.handle(command("set_permission_mode", mode="continuous", scope="session"))
+        worker.journal.start("old-preview", "继续当前会话任务", "preview")
+        worker.journal.update({
+            "task_id": "old-preview",
+            "state": "interrupted",
+            "permission_mode": "preview",
+            "summary": "历史任务没有授权。",
+        })
+        assert worker.handle(command("task_resume", task_id="old-preview"))
+        task = worker.snapshot()["data"]["task"]
+        assert task["permission_mode"] == "continuous"
+        assert task["permission_granted"] is True
+        # Permission metadata never activates desktop injection in this P0 stage.
+        assert task["execution_enabled"] is False
+        assert task["execution_mode"] == "safe_preview"
+        worker.close()
