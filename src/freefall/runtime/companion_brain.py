@@ -273,17 +273,30 @@ class CompanionBrainHost:
                 task_id=self._active_task_id,
             )
 
-        monitor = factory(
-            killswitch,
-            on_user_input=on_user_input,
-            on_kill=on_kill,
-        ).start()
+        try:
+            monitor = factory(
+                killswitch,
+                on_user_input=on_user_input,
+                on_kill=on_kill,
+            ).start()
+        except Exception as exc:
+            # Input monitoring is a safety prerequisite for future live mode,
+            # but must not prevent today's read-only preview from working.
+            self.host.events.publish(
+                "runtime.input_monitor",
+                enabled=False,
+                error=type(exc).__name__,
+            )
+            self._note("系统输入监控未能启动；当前仍处于安全预览模式。")
+            return
         self.session.monitor = monitor
         brain.user_idle = monitor.idle_for
         self.host.events.publish(
             "runtime.input_monitor",
             enabled=not bool(getattr(monitor, "error", None)),
-            error=str(getattr(monitor, "error", "") or "")[:300],
+            error=type(getattr(monitor, "error", None)).__name__
+            if getattr(monitor, "error", None)
+            else "",
         )
         if getattr(monitor, "error", None):
             self._note("系统输入监控未能启动；当前仍处于安全预览模式。")
