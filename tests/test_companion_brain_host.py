@@ -39,6 +39,7 @@ def test_companion_brain_host_runs_one_task_and_emits_result():
 
 async def _fake_result(text, completed):
     completed.set()
+    await asyncio.sleep(0.1)
     return SimpleNamespace(status="done", summary=f"预览完成：{text}", turns=1, commands=0)
 
 
