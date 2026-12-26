@@ -157,12 +157,13 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("invalid_task_id")
                 if not isinstance(title, str) or not title.strip() or len(title) > 8000:
                     raise CompanionProtocolError("invalid_task_title")
+                if self.brain.busy:
+                    raise CompanionProtocolError("brain_task_already_running")
                 if self._task is not None:
                     self._task["state"] = "interrupted"
                     self._tasks.append(self._task)
                     self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
-                if self.brain.busy:
-                    raise CompanionProtocolError("brain_task_already_running")
+                    self._task = None
                 permission = self.permissions.snapshot()
                 task = {
                     "task_id": task_id,
