@@ -174,11 +174,13 @@ class CompanionRuntimeWorker:
                     "execution_mode": "safe_preview",
                 }
                 self._task = task
+                self.events.publish("task.state", task=task, recent_count=len(self._tasks))
                 if not self.brain.submit(task_id, title.strip()):
+                    task["state"] = "error"
                     self._task = None
+                    self.events.publish("task.state", task=task, recent_count=len(self._tasks))
                     raise CompanionProtocolError("brain_task_start_rejected")
                 self._tasks = self._tasks[-100:]
-                self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
             elif command in {"task_complete", "task_interrupt"}:
                 task_id = value.get("task_id")
                 if set(value) != {"version", "command", "task_id"}:
