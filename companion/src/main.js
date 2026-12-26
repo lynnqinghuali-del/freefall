@@ -381,6 +381,7 @@ let voiceShutdownRequested = false;
 async function submitVoiceTranscript(text) {
   const transcript = String(text || "").trim();
   if (!transcript) return;
+  let startedTaskId = null;
   try {
     if (activeTaskId) {
       await invoke("set_runtime_task", {
@@ -392,6 +393,7 @@ async function submitVoiceTranscript(text) {
       return;
     }
     const taskId = "voice-" + Date.now().toString(36);
+    startedTaskId = taskId;
     activeTaskId = taskId;
     document.querySelector("#send").disabled = true;
     await invoke("set_runtime_task", { taskId, title: transcript, action: "start" });
@@ -399,7 +401,7 @@ async function submitVoiceTranscript(text) {
     taskDetail.textContent = "语音请求已提交给 Freefall Brain，正在初始化安全预览…";
     document.querySelector("#cancel-task").disabled = activeTaskId !== taskId;
   } catch (error) {
-    if (activeTaskId && activeTaskId.startsWith("voice-")) {
+    if (startedTaskId && activeTaskId === startedTaskId) {
       activeTaskId = null;
       document.querySelector("#send").disabled = false;
       document.querySelector("#cancel-task").disabled = true;
