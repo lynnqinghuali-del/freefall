@@ -1036,13 +1036,21 @@ class Brain:
         self._log("interrupt", reason=reason)
 
     def add_utterance(self, text: str) -> None:
-        """Final transcript. If the task started from a partial, upgrade it."""
-        self.transcript.append(text)
+        """Accept a final transcript as a task upgrade or live follow-up."""
+        cleaned = text.strip()
+        if not cleaned:
+            return
+        self.transcript.append(cleaned)
         if self.task_from_partial and getattr(self, "task", None):
             self.task_from_partial = False
-            if text.strip() != self.task.strip():
-                self.feedback.append(f"The user finished speaking; full request: {text!r}")
-                self.task = text
+            if cleaned != self.task.strip():
+                self.feedback.append(f"The user finished speaking; full request: {cleaned!r}")
+                self.task = cleaned
+            return
+        # A transcript can arrive after Brain.run has already started. Merely
+        # appending to transcript would not reach the planner next turn;
+        # feedback is part of the next-turn context and is the live handoff.
+        self.feedback.append(f"The user added a follow-up instruction: {cleaned!r}")
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
