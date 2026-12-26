@@ -26,7 +26,9 @@ label { display: block; margin-bottom: 12px; color: #cbd6e4; font-size: 12px; fo
 textarea { display: block; width: 100%; resize: vertical; border: 1px solid #2a3b52; border-radius: 10px; outline: none; padding: 14px; color: #dce7f4; background: #0b1423; font: inherit; font-size: 13px; line-height: 1.7; }
 textarea::placeholder { color: #60728a; }
 textarea:disabled { opacity: 1; }
-.composer-footer { gap: 16px; margin-top: 14px; }\n.composer-actions { display: flex; gap: 8px; flex-shrink: 0; }\n#cancel-task { color: #d9e2ee; background: #26384d; }
+.composer-footer { gap: 16px; margin-top: 14px; }
+.composer-actions { display: flex; gap: 8px; flex-shrink: 0; }
+#cancel-task { color: #d9e2ee; background: #26384d; }
 .composer-footer span { color: #70829a; font-size: 11px; }
 button { border: 0; border-radius: 9px; padding: 10px 15px; color: #10202a; background: #83d5d0; font-size: 12px; font-weight: 700; }
 button:disabled { opacity: .55; cursor: not-allowed; }
