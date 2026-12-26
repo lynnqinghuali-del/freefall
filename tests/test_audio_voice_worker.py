@@ -207,7 +207,7 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         commands.put(json.dumps({
             "version": 1, "request_id": "shutdown", "command": "shutdown",
-        }) + "\\n")
+        }) + "\n")
         await asyncio.wait_for(task, timeout=2)
         self.assertTrue(closed.is_set())
         events = [json.loads(line) for line in output.getvalue().splitlines()]
@@ -222,14 +222,14 @@ class VoiceWorkerTests(unittest.IsolatedAsyncioTestCase):
             json.dumps({
                 "version": 1, "request_id": "fallback", "command": "start",
                 "stt": "fake:test", "language": "zh",
-            }) + "\\n" +
+            }) + "\n" +
             json.dumps({"version": 1, "request_id": "bye", "command": "shutdown"}) + "\\n"
         )
         output = io.StringIO()
 
         async def source():
             await asyncio.Event().wait()
-            yield b"\\x00" * 960, 16000
+            yield b"\x00" * 960, 16000
 
         cfg = SimpleNamespace(
             decider="openai:gpt-test",
