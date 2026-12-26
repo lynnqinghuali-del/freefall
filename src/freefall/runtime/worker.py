@@ -125,12 +125,13 @@ class CompanionRuntimeWorker:
             if command == "set_permission_mode":
                 parsed = CompanionCommand.parse(raw)
                 snapshot = self.permissions.set_mode(parsed.mode)
-                if self._task is not None:
-                    self._task["permission_mode"] = snapshot.mode
-                    self._task["permission_granted"] = snapshot.granted
-                    self._task["execution_enabled"] = False
-                    self._task["permission_generation"] = snapshot.generation
-                    self.events.publish("task.state", task=self._task, recent_count=len(self._tasks))
+                with self._task_lock:
+                    if self._task is not None:
+                        self._task["permission_mode"] = snapshot.mode
+                        self._task["permission_granted"] = snapshot.granted
+                        self._task["execution_enabled"] = False
+                        self._task["permission_generation"] = snapshot.generation
+                        self.events.publish("task.state", task=dict(self._task), recent_count=len(self._tasks))
                 if snapshot.mode == "preview":
                     self._interrupt_current_task("permission_preview")
                     cleanup_errors = asyncio.run(self.session.stop_execution())
@@ -167,31 +168,32 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("invalid_task_title")
                 if self.brain.busy:
                     raise CompanionProtocolError("brain_task_already_running")
-                if self._task is not None:
-                    previous = self._task
-                    previous["state"] = "interrupted"
-                    self._task = None
-                    self._tasks.append(previous)
-                    self.events.publish("task.state", task=previous, recent_count=len(self._tasks))
                 permission = self.permissions.snapshot()
-                task = {
-                    "task_id": task_id,
-                    "title": title.strip(),
-                    "state": "queued",
-                    "permission_mode": permission.mode,
-                    "permission_granted": permission.granted,
-                    "execution_enabled": False,
-                    "permission_generation": permission.generation,
-                    "execution_mode": "safe_preview",
-                }
-                self._task = task
-                self.events.publish("task.state", task=task, recent_count=len(self._tasks))
-                if not self.brain.submit(task_id, title.strip()):
-                    task["state"] = "error"
-                    self._task = None
-                    self.events.publish("task.state", task=task, recent_count=len(self._tasks))
-                    raise CompanionProtocolError("brain_task_start_rejected")
-                self._tasks = self._tasks[-100:]
+                with self._task_lock:
+                    if self._task is not None:
+                        previous = self._task
+                        previous["state"] = "interrupted"
+                        self._task = None
+                        self._tasks.append(previous)
+                        self.events.publish("task.state", task=dict(previous), recent_count=len(self._tasks))
+                    task = {
+                        "task_id": task_id,
+                        "title": title.strip(),
+                        "state": "queued",
+                        "permission_mode": permission.mode,
+                        "permission_granted": permission.granted,
+                        "execution_enabled": False,
+                        "permission_generation": permission.generation,
+                        "execution_mode": "safe_preview",
+                    }
+                    self._task = task
+                    self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
+                    if not self.brain.submit(task_id, title.strip()):
+                        task["state"] = "error"
+                        self._task = None
+                        self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
+                        raise CompanionProtocolError("brain_task_start_rejected")
+                    self._tasks = self._tasks[-100:]
             elif command == "task_followup":
                 task_id, text = value.get("task_id"), value.get("text")
                 if set(value) != {"version", "command", "task_id", "text"}:
@@ -200,23 +202,27 @@ class CompanionRuntimeWorker:
                     raise CompanionProtocolError("invalid_task_id")
                 if not isinstance(text, str) or not text.strip() or len(text) > 8000:
                     raise CompanionProtocolError("invalid_voice_followup")
-                if self._task is None or self._task.get("task_id") != task_id:
-                    raise CompanionProtocolError("task_not_current")
-                if not self.brain.add_utterance(task_id, text.strip()):
-                    raise CompanionProtocolError("brain_followup_not_ready")
+                with self._task_lock:
+                    if self._task is None or self._task.get("task_id") != task_id:
+                        raise CompanionProtocolError("task_not_current")
+                    if not self.brain.add_utterance(task_id, text.strip()):
+                        raise CompanionProtocolError("brain_followup_not_ready")
                 self.events.publish("voice.followup.accepted", task_id=task_id)
             elif command in {"task_complete", "task_interrupt"}:
                 task_id = value.get("task_id")
                 if set(value) != {"version", "command", "task_id"}:
                     raise CompanionProtocolError("unknown_field")
-                if not isinstance(task_id, str) or self._task is None or self._task["task_id"] != task_id:
+                if not isinstance(task_id, str):
                     raise CompanionProtocolError("task_not_current")
-                task = self._task
-                task["state"] = "completed" if command == "task_complete" else "interrupted"
-                self._tasks.append(task)
-                self._tasks = self._tasks[-100:]
-                self._task = None
-                self.events.publish("task.state", task=task, recent_count=len(self._tasks))
+                with self._task_lock:
+                    if self._task is None or self._task["task_id"] != task_id:
+                        raise CompanionProtocolError("task_not_current")
+                    task = self._task
+                    task["state"] = "completed" if command == "task_complete" else "interrupted"
+                    self._tasks.append(task)
+                    self._tasks = self._tasks[-100:]
+                    self._task = None
+                    self.events.publish("task.state", task=dict(task), recent_count=len(self._tasks))
                 if command == "task_interrupt":
                     self.brain.cancel()
             elif command == "approval_response":
@@ -239,10 +245,12 @@ class CompanionRuntimeWorker:
         if self._closed:
             return
         self._closed = True
-        if self._task is not None:
-            self._task["state"] = "interrupted"
-            self._tasks.append(self._task)
-            self._task = None
+        with self._task_lock:
+            if self._task is not None:
+                task = self._task
+                task["state"] = "interrupted"
+                self._tasks.append(task)
+                self._task = None
         self.brain.close()
         self._write({"version": PROTOCOL_VERSION, "event": "runtime.closed", "data": {}})
 
