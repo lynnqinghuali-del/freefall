@@ -38,6 +38,37 @@ def make(script, decider=None, delay=0.0, **cfg):
     return brain, provider, backend, decider
 
 
+def test_resume_reconciliation_turn_is_read_only_and_cannot_finish_after_refusal():
+    brain, provider, backend, _ = make(
+        [
+            'inspect 10 10 50 50\nclick 10 10\ndone "premature"\n',
+            'click 20 20\ndone "reconciled"\n',
+        ],
+        read_only_first_turns=1,
+    )
+
+    result = asyncio.run(brain.run("resume the interrupted task"))
+
+    assert result.status == "done"
+    assert len(provider.calls) == 2
+    assert [timing.command for timing in result.timings[:3]] == [
+        "inspect 10 10 50 50",
+        "click 10 10",
+        'done "premature"',
+    ]
+    assert result.timings[1].extra["verdict"] == "deny"
+    assert result.timings[2].extra["verdict"] == "deny"
+    assert sum(event.kind == "mouse_down" for event in backend.posted) == 1
+    assert any(
+        event.kind == "mouse_move" and event.x == 20 and event.y == 20
+        for event in backend.posted
+    )
+    system_prompt = provider.calls[0]["messages"][0].content
+    assert "RESUME RECONCILIATION GATE (ENFORCED BY THE RUNTIME)" in system_prompt
+    second_context = provider.calls[1]["messages"][1].content
+    assert "resume reconciliation is read-only" in second_context
+
+
 def test_lines_after_a_rejected_line_never_run():
     # The type is over the length limit, so it is rejected; the Return after
     # it would submit whatever the field already held (public #1503).
